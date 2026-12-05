@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { getTranslation } from '../../src/shared/i18n/translations';
 
@@ -455,6 +455,28 @@ describe('Download Action Button & Row Clearance Flow (Spec 012 US-1 / T1 / FR-1
       expect(getTranslation('es', 'settings_browse_button')).toBe('Examinar...');
       expect(getTranslation('en', 'settings_reset_button')).toBe('Reset');
       expect(getTranslation('es', 'settings_reset_button')).toBe('Restablecer');
+    });
+
+    it('should resolve the download directory only from persisted settings and never from DEFAULT_DOWNLOAD_DIR (FR-10.5, EC-29)', () => {
+      const envExampleSource = readFileSync(resolve(__dirname, '../../.env.example'), 'utf-8');
+      expect(envExampleSource).not.toContain('DEFAULT_DOWNLOAD_DIR');
+
+      const collectSourceText = (directory: string): string =>
+        readdirSync(directory, { withFileTypes: true })
+          .map((entry) => {
+            const fullPath = resolve(directory, entry.name);
+            return entry.isDirectory()
+              ? collectSourceText(fullPath)
+              : readFileSync(fullPath, 'utf-8');
+          })
+          .join('\n');
+
+      expect(collectSourceText(resolve(__dirname, '../../src'))).not.toContain(
+        'DEFAULT_DOWNLOAD_DIR'
+      );
+
+      expect(settingsStorageSource).toContain('download-settings.json');
+      expect(settingsStorageSource).toContain("app.getPath('downloads')");
     });
   });
 

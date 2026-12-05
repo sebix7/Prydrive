@@ -66,6 +66,7 @@ This specification defines a comprehensive **Download Transfers Manager** for Pr
   2. The dialog displays the current default download directory in a selectable monospace input.
   3. The dialog provides an **Examine / Change Folder** button (`Examinar...` / `Browse...`) that opens the native OS directory picker dialog (`dialog.showOpenDialog`) to select a new destination path.
   4. The dialog provides a **Restore Default** button (`Restablecer` / `Reset`) to revert to the system `Downloads` folder.
+  5. THE SYSTEM SHALL resolve the default download directory exclusively from the persisted `download-settings.json` value or the operating-system `Downloads` folder, and SHALL NOT read it from environment variables (e.g. `DEFAULT_DOWNLOAD_DIR`).
 - **FR-11:** WHILE the user is viewing the virtual parent directory row (`"..."`), THE SYSTEM SHALL NOT render any Download Action Button.
 - **FR-12:** THE SYSTEM SHALL ensure all button tooltips, status badges, modal titles, progress text, export menu labels, and folder selection dialogs maintain 100% bilingual parity across English (`en`) and Spanish (`es`).
 - **FR-13:** WHILE a user session is active in the Electron Main Process, THE SYSTEM SHALL reuse an in-memory authenticated `OAuth2Client` instance keyed by the active `refreshToken` across all Google Drive API operations (`listDirectory`, `fetchStorageQuota`, `fetchUserProfile`, and download streams):
@@ -127,6 +128,7 @@ This specification defines a comprehensive **Download Transfers Manager** for Pr
 - **EC-26:** User attempts to close the window while another modal (Download Queue Modal, Settings, About, or Disconnect) is open $\rightarrow$ The close confirmation renders above it, takes precedence for `Escape`, and cancelling the close restores focus to the previously open modal without altering its state or the running downloads.
 - **EC-27:** The active download finishes (or the queue becomes empty) while the close confirmation is open $\rightarrow$ The dialog remains visible; cancelling the close shows the updated idle workspace with no cancellation side effects, and accepting the close performs a safe no-op cancellation and closes the window.
 - **EC-28:** Repeated clicks on the window close control while the confirmation is open $\rightarrow$ Only the first close request opens the dialog; further attempts are ignored until the user cancels or accepts, preventing stacked dialogs.
+- **EC-29:** A `DEFAULT_DOWNLOAD_DIR` entry is present in the local `.env` file $\rightarrow$ It is ignored completely; the value saved in `download-settings.json` (or the OS `Downloads` folder when no setting exists) remains the only destination, and the placeholder is absent from `.env` and `.env.example`.
 
 ## Out of Scope
 - File upload transfers (deferred to a subsequent dedicated specification).
@@ -140,6 +142,7 @@ This specification defines a comprehensive **Download Transfers Manager** for Pr
 - Continuous background polling when no downloads are active or queued (polling is strictly scoped to active/queued transfer sessions to preserve Google Drive API quotas).
 - Intercepting operating-system-level forced termination or crashes (Task Manager, `kill -9`, power loss, renderer crash), where no confirmation dialog can be shown.
 - Application-level quit shortcuts on macOS (e.g. `Cmd+Q`) are not intercepted separately; the confirmation applies to closing the application window.
+- Configuring the default download directory through environment variables (e.g. `DEFAULT_DOWNLOAD_DIR`); the destination is defined exclusively by the in-app Settings modal and persisted in `download-settings.json`.
 
 ## Completion Criteria
 - Each real file and folder row displays a `26px × 26px` Download Action Button with 1px structural borders and localized tooltip.
@@ -153,6 +156,7 @@ This specification defines a comprehensive **Download Transfers Manager** for Pr
 - Clicking the floating trigger opens the centered Swiss Archive Download Queue Modal with granular item statuses and actions (cancel, retry, open in folder, clear completed).
 - Opening the queue modal freezes the 4-second completion auto-hide grace period.
 - Top menu bar features a settings button opening `DownloadSettingsModal` to view and change default download directory via native directory picker.
+- The default download directory is resolved only from persisted settings or the OS `Downloads` folder; no environment variable (including `DEFAULT_DOWNLOAD_DIR`) controls it.
 - Virtual parent row (`"..."`) has no download button.
 - Authenticated Google Drive API operations reuse a shared in-memory `OAuth2Client` per active `refreshToken` and invalidate it cleanly on disconnect or token change.
 - Duplicate download requests for items already in `queued` status are omitted, while items currently in `downloading` status can be re-enqueued at most once with a collision-safe non-overwriting filename.
@@ -237,3 +241,8 @@ This specification defines a comprehensive **Download Transfers Manager** for Pr
     - *Question / Need*: Closing the application window during an active or queued download terminated the Main Process immediately: the queue was discarded without warning and the partially written local file was left orphaned on disk. The user requested an explicit confirmation before closing, with cancel meaning "keep everything running" and accept meaning "cancel in-flight downloads, then close".
     - *Agreement*: Intercept the BrowserWindow `close` event in the Main Process. If at least one transfer is `downloading` or `queued`, prevent the close and send a typed close-request event to the Renderer, which opens a bilingual Swiss Archive confirmation dialog styled like `DisconnectModal`. Cancelling or pressing `Escape` leaves every stream, queued item, progress value, and partial file untouched. Accepting invokes the existing `cancelAllAndClear()` routine (abort active stream, delete partial files, cancel and clear the queue, stop the 5-second monitor) and then closes the window. An `allowClose` guard prevents the accepted close from re-triggering the dialog, and repeated close attempts do not stack dialogs. With an idle queue (or only `completed` / `failed` / `cancelled` entries) the window closes immediately without prompting. The verification monitor and the dialog use only in-memory Main Process state, adding zero Google Drive API calls.
     - *Why*: Prevents accidental loss of in-progress transfers and orphaned partial files without adding friction to the common case where no download is running, while keeping the prompt fully localized (`en` / `es`) and visually consistent with the rest of the app.
+- **2026-12-05 (Requirement Change — `/sdd-change`):**
+  - **Decision 17 (Remove Unused `DEFAULT_DOWNLOAD_DIR` Environment Variable):**
+    - *Question / Need*: `.env.example` (and the local `.env`) declared a `DEFAULT_DOWNLOAD_DIR` entry, but no Main Process, preload, renderer, or storage code ever read it. The placeholder suggested an env-based configuration path that does not exist and could mislead operators into expecting `.env` changes to move downloads.
+    - *Agreement*: Remove `DEFAULT_DOWNLOAD_DIR` from `.env` and `.env.example`, keep the variable out of `src/`, and state explicitly that the default download directory is resolved exclusively from `download-settings.json` or `app.getPath('downloads')`. The Settings modal, native directory picker, Reset action, and IPC settings flow remain unchanged. No runtime behavior changes.
+    - *Why*: Eliminates a misleading configuration knob, keeps a single source of truth for the download destination, and prevents future code from silently reintroducing an undocumented env override.

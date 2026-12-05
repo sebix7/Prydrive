@@ -35,6 +35,7 @@
 ### B. Main Process Infrastructure (`src/main/`)
 - `src/main/core/download-settings-storage.ts`:
   - Manages atomic disk persistence for download settings (`userData/download-settings.json`). Defaults to operating system `app.getPath('downloads')`.
+  - Resolves the destination exclusively from persisted settings or the OS `Downloads` folder; environment variables (including the removed `DEFAULT_DOWNLOAD_DIR`) are never read (FR-10.5, EC-29).
 - `src/main/core/download-queue-manager.ts`:
   - Centralized singleton managing the sequential FIFO queue in the Node.js runtime.
   - Manages active streams, enforces 1-at-a-time execution, tracks bytes transferred, handles cancellation and partial file cleanup.
@@ -124,6 +125,7 @@
   - Unit tests verifying 100% dictionary parity across English and Spanish for all download and settings keys.
 - `tests/integration/download-flow.test.ts`:
   - Integration tests verifying button placement, `pr-16` clearance, event propagation prevention, floating trigger state machine, and IPC contracts.
+  - Asserts that `.env.example` no longer declares `DEFAULT_DOWNLOAD_DIR`, no `src/` file references it, and the destination remains `download-settings.json` / `app.getPath('downloads')` (FR-10.5, EC-29).
 - `tests/integration/app-close-flow.test.ts`:
   - Unit-level integration tests for `AppIpcController` using a mocked `ipcMain` and a fake `BrowserWindow`: idle close passes through, in-flight close is prevented and emits exactly one `APP_CLOSE_REQUESTED`, cancel leaves the queue untouched, confirm runs `cancelAllAndClear()` and closes the window once, and the `allowClose` guard prevents a close loop (FR-17, EC-9, EC-27, EC-28).
   - Source assertions for `CloseConfirmationModal`, `App.tsx` wiring, preload `window.api.app`, IPC channel constants, and the `close_confirm` theme strip.
