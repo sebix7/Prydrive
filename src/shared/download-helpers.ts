@@ -233,6 +233,7 @@ export function getTransferQueueSummary(transfers: DownloadTransferItem[]): Tran
 export interface PartitionedTransfers {
   inFlight: DownloadTransferItem[];
   failed: DownloadTransferItem[];
+  cancelled: DownloadTransferItem[];
   finished: DownloadTransferItem[];
   activeCount: number;
   completedCount: number;
@@ -247,6 +248,7 @@ export function partitionTransfersByStatus(
 ): PartitionedTransfers {
   const inFlight: DownloadTransferItem[] = [];
   const failed: DownloadTransferItem[] = [];
+  const cancelled: DownloadTransferItem[] = [];
   const finished: DownloadTransferItem[] = [];
   let completedCount = 0;
 
@@ -255,6 +257,9 @@ export function partitionTransfersByStatus(
       inFlight.push(item);
     } else if (item.status === 'failed') {
       failed.push(item);
+    } else if (item.status === 'cancelled') {
+      // Cancelled transfers must never be presented under the "Completed" section.
+      cancelled.push(item);
     } else {
       finished.push(item);
       if (item.status === 'completed') {
@@ -266,10 +271,11 @@ export function partitionTransfersByStatus(
   return {
     inFlight,
     failed,
+    cancelled,
     finished,
     activeCount: inFlight.length,
     completedCount,
-    hasClearable: finished.length > 0
+    hasClearable: finished.length > 0 || cancelled.length > 0
   };
 }
 

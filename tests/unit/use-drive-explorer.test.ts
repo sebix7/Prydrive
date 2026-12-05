@@ -168,6 +168,7 @@ describe('Drive Explorer State, Selection & Unified Rail Access (US-3 / T3)', ()
       resolve(__dirname, '../../src/renderer/src/hooks/useDriveExplorer.ts'),
       'utf-8'
     );
-    expect(hookSource).toContain('options.onRefreshQuota()');
+    expect(hookSource).toContain('onRefreshQuotaRef.current = options?.onRefreshQuota');
+    expect(hookSource).toContain('onRefreshQuotaRef.current()');
   });
 });

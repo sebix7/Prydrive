@@ -44,12 +44,22 @@ export const FloatingTransferTrigger: React.FC<FloatingTransferTriggerProps> = (
 
   // Visibility and 4-second completion grace period state machine (FR-6.3, FR-8)
   useEffect(() => {
-    const newTransferAdded = transfers.length > prevTransferCountRef.current;
+    const prevCount = prevTransferCountRef.current;
+    const newTransferAdded = transfers.length > prevCount;
+    const transfersRemoved = transfers.length < prevCount;
     prevTransferCountRef.current = transfers.length;
 
     if (hasInFlight) {
       clearGraceTimer();
       setIsVisible(true);
+      return;
+    }
+
+    // Do not flash a stale completion state when the active item was removed (e.g., remote deletion or clear)
+    if (transfersRemoved || transfers.length === 0) {
+      clearGraceTimer();
+      setIsVisible(false);
+      setIsHovered(false);
       return;
     }
 
@@ -69,12 +79,6 @@ export const FloatingTransferTrigger: React.FC<FloatingTransferTriggerProps> = (
           graceTimeoutRef.current = null;
         }, FLOATING_TRIGGER_GRACE_MS);
       }
-    }
-
-    if (transfers.length === 0) {
-      clearGraceTimer();
-      setIsVisible(false);
-      setIsHovered(false);
     }
   }, [transfers, hasInFlight, isModalOpen, isVisible]);
 

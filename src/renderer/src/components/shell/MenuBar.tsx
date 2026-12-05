@@ -130,7 +130,10 @@ export const MenuBar: React.FC<MenuBarProps> = ({
           <button
             type="button"
             data-testid="header-refresh-btn"
-            onClick={onRefresh}
+            onClick={() => {
+              onRefresh();
+              void window.api?.download?.verifyInFlightDownloads?.();
+            }}
             disabled={isRefreshing}
             title={getTranslation(language, 'explorer_refresh')}
             aria-label={getTranslation(language, 'explorer_refresh')}

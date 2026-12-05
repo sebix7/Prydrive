@@ -4,7 +4,8 @@ import type {
   IpcResult,
   DownloadStartParams,
   DownloadTransferItem,
-  DownloadSettings
+  DownloadSettings,
+  RemovedDownloadNotice
 } from '../../shared/types';
 import { DownloadQueueManager } from '../core/download-queue-manager';
 import { DownloadSettingsStorage } from '../core/download-settings-storage';
@@ -14,6 +15,7 @@ export class DownloadIpcController {
   private readonly settingsStorage: DownloadSettingsStorage;
   private mainWindow: BrowserWindow | null = null;
   private unsubscribeProgress: (() => void) | null = null;
+  private unsubscribeRemoteDeleted: (() => void) | null = null;
 
   constructor(
     queueManager?: DownloadQueueManager,
@@ -35,6 +37,20 @@ export class DownloadIpcController {
           this.mainWindow.webContents.send(IPC_CHANNELS.DOWNLOAD_PROGRESS_EVENT, item);
         }
       });
+    }
+
+    // Forward remote deleted events to the Renderer window (FR-16)
+    if (!this.unsubscribeRemoteDeleted) {
+      this.unsubscribeRemoteDeleted = this.queueManager.onRemoteDeleted(
+        (items: RemovedDownloadNotice[]) => {
+          if (this.mainWindow && !this.mainWindow.isDestroyed()) {
+            this.mainWindow.webContents.send(
+              IPC_CHANNELS.DOWNLOAD_REMOTE_DELETED_EVENT,
+              items
+            );
+          }
+        }
+      );
     }
 
     ipcMain.handle(
@@ -179,6 +195,24 @@ export class DownloadIpcController {
             error: {
               code: 'SELECT_DIRECTORY_FAILED',
               message: (err as Error).message || 'Failed to open directory picker'
+            }
+          };
+        }
+      }
+    );
+
+    ipcMain.handle(
+      IPC_CHANNELS.DOWNLOAD_VERIFY_IN_FLIGHT,
+      async (): Promise<IpcResult<void>> => {
+        try {
+          await this.queueManager.verifyInFlightTransfers();
+          return { success: true };
+        } catch (err) {
+          return {
+            success: false,
+            error: {
+              code: 'VERIFY_IN_FLIGHT_FAILED',
+              message: (err as Error).message || 'Failed to verify in-flight downloads'
             }
           };
         }

@@ -7,7 +7,8 @@ import type {
   ListDirectoryResult,
   DownloadStartParams,
   DownloadTransferItem,
-  DownloadSettings
+  DownloadSettings,
+  RemovedDownloadNotice
 } from '../shared/types';
 
 export interface ElectronApi {
@@ -30,6 +31,8 @@ export interface ElectronApi {
     setSettings: (settings: DownloadSettings) => Promise<IpcResult<void>>;
     selectDownloadDirectory: () => Promise<IpcResult<string | null>>;
     onProgress: (callback: (item: DownloadTransferItem) => void) => () => void;
+    verifyInFlightDownloads: () => Promise<IpcResult<void>>;
+    onRemoteDeleted: (callback: (items: RemovedDownloadNotice[]) => void) => () => void;
   };
 }
 

@@ -148,4 +148,9 @@ export interface WorkspaceExportOption {
   labelKey: string;
 }
 
+export interface RemovedDownloadNotice {
+  id: string;
+  name: string;
+  driveItemId: string;
+}
 

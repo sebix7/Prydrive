@@ -1,8 +1,9 @@
-import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
+import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
 import type {
   DownloadTransferItem,
   DownloadStartParams,
-  DownloadSettings
+  DownloadSettings,
+  RemovedDownloadNotice
 } from '../../../shared/types';
 import { upsertTransferItem } from '../../../shared/download-helpers';
 
@@ -12,6 +13,7 @@ export interface DownloadContextType {
   settings: DownloadSettings | null;
   isSettingsModalOpen: boolean;
   settingsError: string | null;
+  remoteDeletedNotice: RemovedDownloadNotice[] | null;
   startDownload: (params: DownloadStartParams) => Promise<void>;
   cancelDownload: (transferId: string) => Promise<void>;
   retryDownload: (transferId: string) => Promise<void>;
@@ -25,6 +27,7 @@ export interface DownloadContextType {
   refreshSettings: () => Promise<void>;
   browseDownloadDirectory: () => Promise<void>;
   resetDownloadDirectory: () => Promise<void>;
+  dismissRemoteDeletedNotice: () => void;
 }
 
 const defaultDownloadContext: DownloadContextType = {
@@ -33,6 +36,7 @@ const defaultDownloadContext: DownloadContextType = {
   settings: null,
   isSettingsModalOpen: false,
   settingsError: null,
+  remoteDeletedNotice: null,
   startDownload: async () => {},
   cancelDownload: async () => {},
   retryDownload: async () => {},
@@ -45,7 +49,8 @@ const defaultDownloadContext: DownloadContextType = {
   closeSettingsModal: () => {},
   refreshSettings: async () => {},
   browseDownloadDirectory: async () => {},
-  resetDownloadDirectory: async () => {}
+  resetDownloadDirectory: async () => {},
+  dismissRemoteDeletedNotice: () => {}
 };
 
 export const DownloadContext = createContext<DownloadContextType>(defaultDownloadContext);
@@ -64,6 +69,10 @@ export const DownloadProvider: React.FC<DownloadProviderProps> = ({ children }) 
   const [settings, setSettings] = useState<DownloadSettings | null>(null);
   const [isSettingsModalOpen, setIsSettingsModalOpen] = useState(false);
   const [settingsError, setSettingsError] = useState<string | null>(null);
+  const [remoteDeletedNotice, setRemoteDeletedNotice] = useState<RemovedDownloadNotice[] | null>(null);
+  // Transfers removed because their Drive item disappeared remotely. Late IPC
+  // progress snapshots or an unresolved startDownload invoke must never re-add them.
+  const removedTransferIdsRef = useRef<Set<string>>(new Set());
 
   const refreshSettings = useCallback(async (): Promise<void> => {
     if (!window.api?.download?.getSettings) {
@@ -92,12 +101,37 @@ export const DownloadProvider: React.FC<DownloadProviderProps> = ({ children }) 
     }
 
     const unsubscribe = window.api.download.onProgress((incoming: DownloadTransferItem) => {
+      if (removedTransferIdsRef.current.has(incoming.id)) {
+        return;
+      }
       setTransfers((prev) => upsertTransferItem(prev, incoming));
     });
 
     return () => {
       unsubscribe();
     };
+  }, []);
+
+  useEffect(() => {
+    if (!window.api?.download?.onRemoteDeleted) {
+      return;
+    }
+
+    const unsubscribe = window.api.download.onRemoteDeleted((items: RemovedDownloadNotice[]) => {
+      if (!items || items.length === 0) return;
+      const removedIds = new Set(items.map((i) => i.id));
+      removedIds.forEach((id) => removedTransferIdsRef.current.add(id));
+      setTransfers((prev) => prev.filter((t) => !removedIds.has(t.id)));
+      setRemoteDeletedNotice(items);
+    });
+
+    return () => {
+      unsubscribe();
+    };
+  }, []);
+
+  const dismissRemoteDeletedNotice = useCallback((): void => {
+    setRemoteDeletedNotice(null);
   }, []);
 
   const startDownload = useCallback(async (params: DownloadStartParams): Promise<void> => {
@@ -108,6 +142,10 @@ export const DownloadProvider: React.FC<DownloadProviderProps> = ({ children }) 
     const result = await window.api.download.startDownload(params);
     if (result.success && result.data) {
       const initialItem = result.data;
+      // The item may have been removed remotely before the invoke resolved.
+      if (removedTransferIdsRef.current.has(initialItem.id)) {
+        return;
+      }
       setTransfers((prev) => {
         // Avoid overwriting newer progress events that may have arrived before invoke resolved
         if (prev.some((t) => t.id === initialItem.id)) {
@@ -228,7 +266,9 @@ export const DownloadProvider: React.FC<DownloadProviderProps> = ({ children }) 
         closeSettingsModal,
         refreshSettings,
         browseDownloadDirectory,
-        resetDownloadDirectory
+        resetDownloadDirectory,
+        remoteDeletedNotice,
+        dismissRemoteDeletedNotice
       }}
     >
       {children}

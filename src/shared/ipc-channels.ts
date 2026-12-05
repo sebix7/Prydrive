@@ -13,7 +13,9 @@ export const IPC_CHANNELS = {
   DOWNLOAD_GET_SETTINGS: 'download:get-settings',
   DOWNLOAD_SET_SETTINGS: 'download:set-settings',
   DOWNLOAD_SELECT_DIRECTORY: 'download:select-directory',
-  DOWNLOAD_PROGRESS_EVENT: 'download:progress-event'
+  DOWNLOAD_PROGRESS_EVENT: 'download:progress-event',
+  DOWNLOAD_VERIFY_IN_FLIGHT: 'download:verify-in-flight',
+  DOWNLOAD_REMOTE_DELETED_EVENT: 'download:remote-deleted-event'
 } as const;
 
 export type IpcChannel = typeof IPC_CHANNELS[keyof typeof IPC_CHANNELS];

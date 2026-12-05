@@ -8,9 +8,10 @@
   - Declare `DownloadTransferItem`: Structured model for transfer tasks (id, driveItemId, name, isDirectory, iconType, status, transferredBytes, totalBytes, progressPercent, destinationPath, error, warning, startedAt, completedAt, exportMimeType).
   - Declare `DownloadSettings`: Model for download preferences (`defaultDownloadPath`).
   - Declare `WorkspaceExportOption`: Format descriptor (extension, label, mimeType).
-  - Declare IPC request/response types for starting, cancelling, retrying downloads, directory selection, and settings persistence.
+  - Declare `RemovedDownloadNotice`: Payload model for transfers removed due to remote deletion (`{ id: string, name: string, driveItemId: string }`).
+  - Declare IPC request/response types for starting, cancelling, retrying downloads, verifying in-flight items, directory selection, and settings persistence.
 - `src/shared/ipc-channels.ts`:
-  - Register strongly typed constants: `DOWNLOAD_START`, `DOWNLOAD_CANCEL`, `DOWNLOAD_RETRY`, `DOWNLOAD_OPEN_FOLDER`, `DOWNLOAD_GET_SETTINGS`, `DOWNLOAD_SET_SETTINGS`, `DOWNLOAD_SELECT_DIRECTORY`, and `DOWNLOAD_PROGRESS_EVENT`.
+  - Register strongly typed constants: `DOWNLOAD_START`, `DOWNLOAD_CANCEL`, `DOWNLOAD_RETRY`, `DOWNLOAD_OPEN_FOLDER`, `DOWNLOAD_GET_SETTINGS`, `DOWNLOAD_SET_SETTINGS`, `DOWNLOAD_SELECT_DIRECTORY`, `DOWNLOAD_PROGRESS_EVENT`, `DOWNLOAD_VERIFY_IN_FLIGHT`, and `DOWNLOAD_REMOTE_DELETED_EVENT`.
 - `src/shared/download-helpers.ts`:
   - Pure calculation and formatting functions strictly decoupled from Electron and React:
     - `calculateTransferPercent`: Deterministic progress percentage computation (0-100).
@@ -18,7 +19,7 @@
     - `resolveNextAvailableFilename`: Pure collision resolution algorithm generating `name (1).ext`, `name (2).ext` if target exists.
     - `findExistingQueuedTransfer`: Pure lookup identifying whether a `(driveItemId, exportMimeType)` entry is already waiting in `queued` status (FR-14.1, FR-14.2).
     - `filterActiveTransfers`: Pure filter returning currently running or queued transfers.
-    - `hasInFlightTransfers`: Pure predicate determining whether floating trigger should be visible.
+    - `hasInFlightTransfers`: Pure predicate determining whether floating trigger should be visible and whether the 5s in-flight monitoring loop should remain active.
 - `src/shared/i18n/translations.ts`:
   - Define complete bilingual dictionary keys in English (`en`) and Spanish (`es`) for:
     - Tooltips: `download_tooltip`, `menu_settings`.
@@ -26,6 +27,7 @@
     - Modal & list: `transfers_modal_title`, `transfers_active_tab`, `transfers_completed_tab`, `transfers_empty`, `transfers_cancel`, `transfers_retry`, `transfers_open_folder`, `transfers_clear_completed`.
     - Settings modal: `settings_modal_title`, `settings_download_path_label`, `settings_browse_button`, `settings_reset_button`, `settings_save_button`.
     - Export menu: `export_menu_title`, `export_format_pdf`, `export_format_docx`, `export_format_xlsx`, `export_format_pptx`.
+    - Remote deletion notifications: `transfer_deleted_remote_single`, `transfer_deleted_remote_multiple`, `transfer_notice_dismiss`.
 
 ### B. Main Process Infrastructure (`src/main/`)
 - `src/main/core/download-settings-storage.ts`:
@@ -35,13 +37,16 @@
   - Manages active streams, enforces 1-at-a-time execution, tracks bytes transferred, handles cancellation and partial file cleanup.
   - Deduplicates pending requests by `(driveItemId, exportMimeType)` when an entry is already `queued`, allows at most one queued re-download for an item currently `downloading`, and reserves in-flight filenames (`downloading` + `queued`) alongside disk files to prevent overwrites (FR-14).
   - Exposes `cancelAllAndClear()` to immediately abort any active transfer, remove partial files, cancel all queued entries, and reset the in-memory queue upon account sign-out (FR-15).
+  - Manages a zero-idle 5-second background monitoring interval timer that starts automatically when `hasInFlightTransfers` is true and stops when idle or cleared (FR-16, EC-21).
+  - Implements `verifyInFlightTransfers()` guarded by a non-overlapping concurrency flag (`isVerifyingInFlight`): queries Google Drive (`drive.files.get({ fileId, fields: 'id, trashed' })`) for unique in-flight `driveItemId` items; if trashed or missing (HTTP 404/403), immediately aborts active streams, unlinks partial files, removes the transfer(s) from the queue, and emits `DOWNLOAD_REMOTE_DELETED_EVENT` (FR-16, EC-22..EC-25).
 - `src/main/operations/download-stream.ts`:
   - Stream pipeline for binary files: pipes `drive.files.get({ fileId, alt: 'media' })` directly to `fs.createWriteStream`.
   - Stream pipeline for Google Workspace files: pipes `drive.files.export({ fileId, mimeType })` directly to `fs.createWriteStream`.
   - Stream pipeline for recursive folder zipping: uses `archiver('zip')` piped to `fs.createWriteStream`, recursively traversing directory tree via `drive.files.list` with partial error resilience (logging skipped files to `_descarga_advertencias.txt`).
 - `src/main/ipc/download-ipc.ts`:
-  - Exposes typed IPC handlers for starting, cancelling, retrying downloads, opening containing folders via `shell.showItemInFolder`, getting/saving settings, and selecting directories via `dialog.showOpenDialog`.
+  - Exposes typed IPC handlers for starting, cancelling, retrying downloads, opening containing folders via `shell.showItemInFolder`, getting/saving settings, selecting directories via `dialog.showOpenDialog`, and triggering in-flight verification on manual explorer refresh.
   - Emits real-time progress events to the Renderer window (`win.webContents.send(IPC_CHANNELS.DOWNLOAD_PROGRESS_EVENT, item)`).
+  - Emits remote deletion events (`win.webContents.send(IPC_CHANNELS.DOWNLOAD_REMOTE_DELETED_EVENT, removedItems)`).
 - `src/main/core/google-client.ts`:
   - Caches and reuses a single in-memory authenticated `OAuth2Client` (`cachedAuthClient`) keyed by `cachedRefreshToken` across `getDriveClient`, `listDirectory`, `fetchStorageQuota`, and `fetchUserProfile` (FR-13).
   - Exposes `getAuthenticatedClient(refreshToken)` and `clearCachedClient()`, invalidating automatically when `refreshToken` changes, on `AUTH_DISCONNECT`, or on `401` / `invalid_grant` errors (EC-13, EC-14).
@@ -60,12 +65,16 @@
     - `getSettings()`
     - `setSettings(settings)`
     - `selectDownloadDirectory()`
+    - `verifyInFlightDownloads()`
     - `onProgress(callback)`
+    - `onRemoteDeleted(callback)`
 
 ### D. Renderer Components & State (`src/renderer/`)
 - `src/renderer/src/context/DownloadContext.tsx`:
-  - Global React context and provider managing `transfers: DownloadTransferItem[]`, `settings: DownloadSettings`, and modal open states.
-  - Listens to IPC `onProgress` events and updates React state immutably.
+  - Global React context and provider managing `transfers: DownloadTransferItem[]`, `settings: DownloadSettings`, modal open states, and active `remoteDeletedNotices: RemovedDownloadNotice[]`.
+  - Listens to IPC `onProgress` and `onRemoteDeleted` events; on remote deletion, removes items from `transfers`, triggers directory re-fetch via `refreshDirectory()`, and stores notice for display.
+- `src/renderer/src/components/shell/AppShell.tsx`:
+  - Renders a dismissible Swiss Archive notification banner (`transfer_deleted_remote_*`) at the top of the canvas when remote deletion occurs during downloads, featuring a technical `[DISMISS]` button and auto-dismiss after 6 seconds.
 - `src/renderer/src/components/explorer/FileTableRow.tsx`:
   - Renders the `26px × 26px` Download Action Button immediately preceding the Details button with `gap-1.5`.
   - Updates trailing container padding to `pr-16` (64px clearance from right edge) to prevent collision with lateral sidebar toggle chevron.
@@ -84,6 +93,7 @@
   - Centered Swiss Archive modal for viewing and changing default download path via native directory picker.
 - `src/renderer/src/components/layout/MenuBar.tsx`:
   - Adds Settings button with `Settings` icon in top utility cluster between Theme and About.
+  - Triggers in-flight download verification on clicking the top-bar Refresh button.
 
 ### E. Automated Tests (`tests/`)
 - `tests/unit/download-helpers.test.ts`:
@@ -389,6 +399,7 @@ Row Trailing Action Container:
 | **Shared In-Memory `OAuth2Client` Reuse per `refreshToken`** | Instantiating a new `OAuth2Client` on every Drive call | Eliminates redundant `oauth2.googleapis.com/token` round-trips on every folder click or download while keeping short-lived access tokens strictly in RAM (zero plaintext disk writes per Principle 5). |
 | **Queued Item Deduplication + In-Flight Filename Reservation** | Blocking downloads even while actively streaming, or allowing unbounded duplicates | Omits accidental duplicate `queued` entries while allowing a single intentional re-queue of an actively streaming item, reserving in-flight filenames so disk overwrites never happen (FR-14, EC-15..EC-17). |
 | **Disconnect Hook (`onDisconnect`) Cancelling & Clearing Queue** | Letting active streams continue silently or coupling `AuthIpcController` directly to `DownloadQueueManager` | An injected callback keeps `AuthIpcController` decoupled and testable while guaranteeing immediate stream abortion, partial-file deletion, and clean per-session queue isolation on disconnect (FR-15, EC-18..EC-20). |
+| **Zero-Idle In-Flight Remote Deletion Polling (5s) + Manual Refresh Hook** | Polling indefinitely or ignoring remote deletions until transfer fails | Strictly zero idle polling respects Principle 1 (Constitution) and preserves API quota. Starting the 5s timer only while in-flight downloads exist (`hasInFlightTransfers`) and also triggering on manual refresh guarantees rapid cancellation, partial-file disk cleanup, auto-refresh of local view, and user awareness via Swiss Archive banner (FR-16, EC-21..EC-25). |
 
 ---
 
@@ -418,9 +429,14 @@ Row Trailing Action Container:
    - Aborts active download stream immediately, deletes partial file from disk, cancels pending queued entries so none start afterward, and empties `getQueue()`.
    - Operates as a safe no-op when queue is empty.
    - Invokes `onDisconnect` callback inside `AuthIpcController`'s `AUTH_DISCONNECT` handler and verifies `src/main/index.ts` wires `sharedDownloadQueue.cancelAllAndClear()`.
+7. `DownloadQueueManager` In-Flight Remote Deletion Monitoring (`tests/unit/download-stream.test.ts`):
+   - Starts 5-second interval timer when `hasInFlightTransfers` becomes true and stops (`clearInterval`) when queue becomes empty/idle or `cancelAllAndClear()` is called (EC-21).
+   - Queries `drive.files.get({ fileId, fields: 'id, trashed', supportsAllDrives: true })` for unique in-flight `driveItemId` items, guarded by non-overlapping flag (`isVerifyingInFlight`).
+   - On `trashed === true`, `404 Not Found`, or `403 Forbidden` (`fileNotFound`/revoked): immediately aborts active stream, deletes partial file from disk, removes items from queue, and emits `DOWNLOAD_REMOTE_DELETED_EVENT` (EC-22..EC-25).
+   - Ignores transient errors (500, 503, timeout) leaving transfers untouched.
 
 ### B. Bilingual Localization Parity Tests (`tests/unit/translations.test.ts`)
-- Asserts that all newly added `download_*`, `transfers_*`, `settings_*`, and `export_*` keys maintain 100% parity across English and Spanish.
+- Asserts that all newly added `download_*`, `transfers_*`, `settings_*`, `export_*`, and `transfer_deleted_remote_*` keys maintain 100% parity across English and Spanish.
 
 ### C. Integration Flow Tests (`tests/integration/download-flow.test.ts`)
 1. **Row Button Contract & Event Decoupling:**
@@ -437,6 +453,8 @@ Row Trailing Action Container:
 4. **Settings Button & Modal:**
    - MenuBar renders Settings button between Theme and About.
    - Settings modal allows path inspection and reset.
+5. **Remote Deletion Event Handling & Notification Banner:**
+   - Receiving `DOWNLOAD_REMOTE_DELETED_EVENT` removes deleted items from React `transfers` state, triggers `refreshDirectory()`, and displays dismissible Swiss Archive banner with `[DISMISS]` action.
 
 ---
 
@@ -454,6 +472,7 @@ Row Trailing Action Container:
 | **US-8 (Cached OAuth Client & Folder Navigation Performance)** | FR-13, EC-13, EC-14 | `google-client.ts`, `auth-ipc.ts`, `index.ts` | `tests/unit/google-client.test.ts` |
 | **US-9 (Queue Deduplication & Collision-Safe Re-Enqueuing)** | FR-14, EC-15, EC-16, EC-17 | `download-helpers.ts`, `download-queue-manager.ts` | `tests/unit/download-helpers.test.ts`, `tests/unit/download-stream.test.ts` |
 | **US-10 (Cancel Active & Queued Downloads on Disconnect)** | FR-15, EC-18, EC-19, EC-20 | `download-queue-manager.ts`, `auth-ipc.ts`, `index.ts` | `tests/unit/download-stream.test.ts`, `tests/integration/auth-flow.test.ts` |
+| **US-11 (In-Flight Remote Deletion Monitoring & Notification)** | FR-16, FR-12, EC-21..EC-25 | `download-queue-manager.ts`, `download-ipc.ts`, `DownloadContext.tsx`, `AppShell.tsx` | `tests/unit/download-stream.test.ts`, `tests/integration/download-flow.test.ts` |
 
 ### Story Dependency Flow for `tasks.md`:
 ```mermaid
@@ -467,4 +486,6 @@ flowchart TD
     US2 --> US8["US-8: Cached OAuth Client Performance (T8)"]
     US2 --> US9["US-9: Queue Deduplication & Collision-Safe Re-Enqueuing (T9)"]
     US2 --> US10["US-10: Cancel Downloads on Disconnect (T10)"]
+    US4 --> US11["US-11: Remote Deletion Monitoring & Notification (T11)"]
+    US10 --> US11
 ```

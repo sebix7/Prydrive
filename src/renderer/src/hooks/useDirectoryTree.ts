@@ -46,9 +46,15 @@ export function useDirectoryTree(options?: UseDirectoryTreeOptions) {
   useEffect(() => {
     if (refreshCounter !== undefined && refreshCounter !== prevRefreshCounter.current) {
       prevRefreshCounter.current = refreshCounter;
-      setTree((prev) => invalidateTreeCache(prev, rootLabel));
+      setTree((prev) => {
+        const invalidated = invalidateTreeCache(prev, rootLabel);
+        // Re-seed the active breadcrumb path after invalidation. Without this,
+        // invalidating while standing inside a subfolder left the tree showing
+        // only the root node because the sync effect deps did not change.
+        return syncTreeWithFolderStack(invalidated, folderHistory ?? [], currentFolderId);
+      });
     }
-  }, [refreshCounter, rootLabel]);
+  }, [refreshCounter, rootLabel, folderHistory, currentFolderId]);
 
   const navigate = useCallback(
     (folderId: string, folderName: string, stack: FolderCrumb[]) => {

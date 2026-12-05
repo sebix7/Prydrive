@@ -21,6 +21,7 @@ This specification defines a comprehensive **Download Transfers Manager** for Pr
 - **US-8 (Cached OAuth Client & Folder Navigation Performance):** As an authenticated user navigating directories and initiating downloads, I want Google API requests to reuse an in-memory authenticated OAuth client and access token so that folder listings and downloads avoid redundant token exchange round-trips on every click.
 - **US-9 (Queue Deduplication & Collision-Safe Re-Enqueuing):** As a user clicking download across files and folders while transfers are running, I want duplicate clicks on items already waiting in the queue to be omitted while still allowing at most one queued re-download of an item that is currently downloading, without ever overwriting files on disk.
 - **US-10 (Cancel Active & Queued Downloads on Disconnect):** As an authenticated user disconnecting my Google account, I want any in-flight download stream to be immediately aborted with partial files cleaned up and all pending queued transfers cancelled and cleared so that no background transfers continue or leak across account sessions.
+- **US-11 (Remote Deletion Detection, In-Flight Monitoring & Auto-Refresh):** As an authenticated user downloading files or folders, I want Prydrive to monitor in-flight transfers automatically while downloads are running (and on manual Refresh) so that if an item is trashed or deleted on Google Drive, its download is immediately aborted and removed (cleaning up partial files), a clear bilingual notification is shown, and the explorer refreshes automatically.
 
 ## Definitions
 - **Download Action Button:** A `26px × 26px` square button with visible 1px structural border and download icon (`Download`) positioned at the trailing end of every real file and folder row immediately preceding the details button.
@@ -50,7 +51,7 @@ This specification defines a comprehensive **Download Transfers Manager** for Pr
   3. WHEN all downloads complete or are cancelled, THE SYSTEM SHALL hide the Floating Transfer Trigger after a 4-second completion grace period, UNLESS the Download Queue Modal is open.
 - **FR-7:** WHEN the user clicks the Floating Transfer Trigger, THE SYSTEM SHALL open the centered **Download Queue Modal** displaying:
   1. A technical index header strip (`TRANSFERENCIAS // DESCARGAS` in `es` / `TRANSFERS // DOWNLOADS` in `en`) with a close action `[ESC]`.
-  2. A scrollable transfer items list separated into active, queued, completed, and failed entries.
+  2. A scrollable transfer items list separated into active, queued, failed, cancelled, and completed entries (cancelled transfers SHALL NOT be presented under the completed section).
   3. For the active item: filename, localized category, live transfer progress bar, transferred bytes vs total bytes, and a **Cancel** action button.
   4. For queued items: filename, localized category, formatted file size, queue position, and a **Cancel** action button.
   5. For completed items: filename, formatted file size, completion timestamp, and an **Open Containing Folder** action button (`Mostrar en carpeta`).
@@ -77,6 +78,11 @@ This specification defines a comprehensive **Download Transfers Manager** for Pr
   1. THE SYSTEM SHALL abort any currently active (`downloading`) file, Workspace export, or folder `.zip` archive stream via its `AbortController` and delete any partial file on disk cleanly.
   2. THE SYSTEM SHALL cancel all pending (`queued`) transfers so none are started after sign-out.
   3. THE SYSTEM SHALL clear the in-memory transfer queue so prior session entries never leak into a subsequent sign-in session.
+- **FR-16:** WHILE one or more downloads are in flight (`downloading` or `queued`), THE SYSTEM SHALL monitor remote item availability in the Electron Main Process (`files.get` with `fields: 'id, trashed'`) via a non-overlapping periodic check every 5 seconds AND immediately whenever the user triggers a manual workspace Refresh (`header-refresh-btn`):
+  1. IF Google Drive reports an in-flight item as trashed (`trashed === true`), permanently deleted (`404`), or inaccessible (`403`), THEN THE SYSTEM SHALL immediately abort its active stream (if `downloading`), delete any partial file on disk, remove the entry from both the Main Process queue and Renderer transfer list, advance the queue to the next valid queued item, and emit a remote-deletion event to the Renderer.
+  2. WHEN one or more in-flight transfers are removed due to remote deletion (whether detected by the in-flight monitor or manual Refresh), THE SYSTEM SHALL display a dismissible, bilingual Swiss Archive notification banner/toast (`en` / `es`) informing the user which transfer(s) were removed — inside both the workspace shell and the Download Queue Modal (the modal SHALL render the same notice and SHALL NOT auto-dismiss it while open) — AND automatically reload the active directory contents in place (`reloadCurrentDirectory`, without resetting the breadcrumb navigation stack, clearing the directory tree cache, or flashing the storage quota widget) so the explorer reflects the deletion immediately without visible flicker; a directory response that resolves after the user navigated to a different folder SHALL be discarded.
+  3. WHEN no downloads are in flight (all transfers completed, failed, cancelled, or user disconnected), THE SYSTEM SHALL immediately stop the background availability monitor so zero polling requests are made while idle.
+  4. IF a remote availability check encounters a transient server or network error (e.g., `500`, `503`, timeout), THEN THE SYSTEM SHALL leave in-flight transfers untouched without false-positive cancellation or spurious refresh.
 
 ## Non-Functional Requirements
 - **NFR-1 (Archival Visual Alignment):** All newly introduced controls (row download button, floating trigger, expanded hover pill, export menu, queue modal, and settings modal) must strictly adhere to Swiss Archive design tokens (`1px` structural borders, `4px` button radius, `6px` modal/trigger card radius, `#C9C6BD`/`#2C323D` borders, `#FFFFFF`/`#181C23` surfaces, and monospace data typography).
@@ -104,6 +110,11 @@ This specification defines a comprehensive **Download Transfers Manager** for Pr
 - **EC-18:** User clicks Disconnect while a large file or recursive folder `.zip` archive is actively downloading $\rightarrow$ The active stream is immediately aborted (`AbortError`), file descriptors are closed, the partial local file/archive is deleted from disk, and no further queued items are started.
 - **EC-19:** User disconnects while multiple transfers are `queued`, then signs in again with the same or a different Google account without restarting the app $\rightarrow$ The queue starts completely empty with zero residual transfers from the prior session and zero cross-account leakage.
 - **EC-20:** User disconnects when no downloads are active or queued (idle queue) $\rightarrow$ Queue cancellation and reset completes cleanly as a safe no-op without blocking disconnect.
+- **EC-21:** User navigates to a different folder or views a paginated directory (`>50` items) while a file is downloading $\rightarrow$ Because verification queries each in-flight `driveItemId` directly via `files.get(fields: 'id, trashed')`, active downloads whose items reside on another page or folder are never falsely cancelled.
+- **EC-22:** Multiple in-flight transfers (e.g., 1 active + 1 queued) are trashed or deleted on Google Drive $\rightarrow$ All deleted entries are aborted/removed cleanly, partial files are deleted, remaining valid queued items proceed sequentially, the explorer auto-refreshes once for the batch, and the notification identifies the removed download(s).
+- **EC-23:** Queue becomes idle (no active or queued transfers) or user disconnects $\rightarrow$ The 5-second background monitor timer is cleared immediately and zero metadata verification API calls occur while idle (even if the user clicks Refresh while idle).
+- **EC-24:** Remote availability check fails with a transient error (`503` / network glitch) $\rightarrow$ In-flight downloads continue uninterrupted without spurious removal, false alert, or forced refresh.
+- **EC-25:** A previous verification tick is still awaiting Google Drive when the next 5-second interval fires or the user clicks Refresh $\rightarrow$ Non-overlapping execution guard prevents concurrent duplicate verification passes for the same in-flight items.
 
 ## Out of Scope
 - File upload transfers (deferred to a subsequent dedicated specification).
@@ -114,6 +125,7 @@ This specification defines a comprehensive **Download Transfers Manager** for Pr
 - Disk-persisted directory listing cache across application restarts.
 - Visual toast or banner alert when a duplicate click on an already-queued item is silently omitted.
 - Pausing and resuming active downloads across sign-out/sign-in cycles, or adding a separate active-download warning banner inside the Disconnect confirmation modal.
+- Continuous background polling when no downloads are active or queued (polling is strictly scoped to active/queued transfer sessions to preserve Google Drive API quotas).
 
 ## Completion Criteria
 - Each real file and folder row displays a `26px × 26px` Download Action Button with 1px structural borders and localized tooltip.
@@ -131,6 +143,7 @@ This specification defines a comprehensive **Download Transfers Manager** for Pr
 - Authenticated Google Drive API operations reuse a shared in-memory `OAuth2Client` per active `refreshToken` and invalidate it cleanly on disconnect or token change.
 - Duplicate download requests for items already in `queued` status are omitted, while items currently in `downloading` status can be re-enqueued at most once with a collision-safe non-overwriting filename.
 - Disconnecting the Google account immediately aborts any active download stream, deletes partial files from disk, cancels all queued entries, and clears the Main Process transfer queue.
+- While downloads are in flight (and on manual Refresh), remote item availability is monitored every 5 seconds (stopping immediately when idle); any trashed/deleted transfer is aborted and removed (with partial disk file cleanup), a localized (`en` / `es`) notification is shown, and the workspace directory refreshes automatically.
 - 100% bilingual parity for all download-related labels and dialogs in `en` and `es`.
 - 100% of automated unit and integration tests passing with zero TypeScript errors.
 
@@ -199,3 +212,8 @@ This specification defines a comprehensive **Download Transfers Manager** for Pr
     - *Question / Need*: Clicking Disconnect previously cleared OAuth credentials and unmounted the explorer UI while leaving any active download stream running silently in the Main Process and retaining prior queue entries in memory across re-logins.
     - *Agreement*: Wire `AuthIpcController` (`AUTH_DISCONNECT`) to invoke a queue cancellation/reset hook (`DownloadQueueManager.cancelAllAndClear()`) injected from `src/main/index.ts`, aborting any active stream, deleting partial files, cancelling all queued items, and resetting the in-memory queue before wiping credentials.
     - *Why*: Guarantees immediate resource release on sign-out, prevents silent background downloads after disconnecting, and strictly isolates transfer state per authenticated session.
+- **2026-11-25 (Requirement Change — `/sdd-change`):**
+  - **Decision 15 (In-Flight Remote Deletion Monitor, Auto-Refresh & Bilingual Notification):**
+    - *Question / Need*: When an actively downloading or queued file/folder is trashed or deleted on Google Drive remotely, the transfer previously continued or failed without explicitly removing the entry, notifying the user, or refreshing the explorer view unless manually refreshed.
+    - *Agreement*: Run a non-overlapping 5-second background availability monitor in `DownloadQueueManager` strictly while one or more transfers are in flight (`downloading` or `queued`), plus an immediate check on manual Refresh, querying `files.get(fields: 'id, trashed')` per unique in-flight `driveItemId`. Stop the timer immediately whenever the queue becomes idle or on disconnect (zero idle API quota usage). When any item returns `trashed === true`, `404`, or `403`, immediately abort its stream (deleting partial disk files), remove it from Main queue and Renderer state, emit `DOWNLOAD_REMOTE_DELETED_EVENT`, show a dismissible bilingual Swiss Archive notification (`en` / `es`), and automatically refresh the workspace directory (`refreshDirectory`). Transient network/5xx errors leave transfers untouched.
+    - *Why*: Provides near-real-time remote deletion detection with zero idle API quota cost, eliminates false positives on paginated or navigated folders, keeps the UI directory listing synchronized automatically, and delivers clear bilingual user feedback.

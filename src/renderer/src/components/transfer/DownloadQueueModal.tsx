@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import type {
   DownloadTransferItem,
+  RemovedDownloadNotice,
   StorageItemType,
   LanguageCode,
   ThemeMode
@@ -37,6 +38,8 @@ export interface DownloadQueueModalProps {
   onRetry: (transferId: string) => void;
   onOpenFolder: (filePath: string) => void;
   onClearCompleted: () => void;
+  remoteDeletedNotice?: RemovedDownloadNotice[] | null;
+  onDismissRemoteNotice?: () => void;
   language?: LanguageCode;
   theme?: ThemeMode;
 }
@@ -93,6 +96,8 @@ export const DownloadQueueModal: React.FC<DownloadQueueModalProps> = ({
   onRetry,
   onOpenFolder,
   onClearCompleted,
+  remoteDeletedNotice = null,
+  onDismissRemoteNotice,
   language = 'en'
 }) => {
   const partitioned = useMemo(() => partitionTransfersByStatus(transfers), [transfers]);
@@ -271,7 +276,11 @@ export const DownloadQueueModal: React.FC<DownloadQueueModalProps> = ({
   };
 
   const renderSection = (
-    titleKey: 'transfers_section_active' | 'transfers_section_failed' | 'transfers_section_completed',
+    titleKey:
+      | 'transfers_section_active'
+      | 'transfers_section_failed'
+      | 'transfers_section_cancelled'
+      | 'transfers_section_completed',
     sectionItems: DownloadTransferItem[],
     includeQueuePosition = false
   ): React.ReactNode => {
@@ -316,6 +325,39 @@ export const DownloadQueueModal: React.FC<DownloadQueueModalProps> = ({
           </button>
         </div>
 
+        {/* Remote Deletion Notice inside the modal (FR-16.3, FR-12) */}
+        {remoteDeletedNotice && remoteDeletedNotice.length > 0 && (
+          <div
+            data-testid="download-queue-remote-deleted-notice"
+            role="status"
+            className="border-b border-[#D95D1E] dark:border-[#F97316] bg-[rgba(217,93,30,0.08)] dark:bg-[rgba(249,115,22,0.14)] text-[#111315] dark:text-[#F3F4F6] px-3 py-2 flex items-center justify-between text-[11px] font-mono select-none shrink-0"
+          >
+            <div className="flex items-center gap-2 overflow-hidden mr-2">
+              <AlertTriangle className="w-3.5 h-3.5 text-[#D95D1E] dark:text-[#F97316] shrink-0" />
+              <span className="truncate">
+                {remoteDeletedNotice.length === 1
+                  ? getTranslation(language, 'transfer_deleted_remote_single', {
+                      name: remoteDeletedNotice[0].name
+                    })
+                  : getTranslation(language, 'transfer_deleted_remote_multiple', {
+                      count: remoteDeletedNotice.length
+                    })}
+              </span>
+            </div>
+            {onDismissRemoteNotice && (
+              <button
+                type="button"
+                data-testid="download-queue-dismiss-notice-btn"
+                onClick={onDismissRemoteNotice}
+                aria-label={getTranslation(language, 'transfer_notice_dismiss')}
+                className="px-2 py-0.5 rounded-[4px] border border-[#D95D1E] dark:border-[#F97316] text-[#D95D1E] dark:text-[#F97316] hover:bg-[#D95D1E] hover:text-white dark:hover:bg-[#F97316] dark:hover:text-[#111315] font-mono text-[10.5px] font-semibold transition-colors uppercase cursor-pointer shrink-0"
+              >
+                [{getTranslation(language, 'transfer_notice_dismiss')}]
+              </button>
+            )}
+          </div>
+        )}
+
         {/* Scrollable Sectioned Transfers List (FR-7.2 - FR-7.6) */}
         <div className="flex-1 min-h-0 overflow-y-auto">
           {transfers.length === 0 ? (
@@ -334,6 +376,7 @@ export const DownloadQueueModal: React.FC<DownloadQueueModalProps> = ({
             <>
               {renderSection('transfers_section_active', partitioned.inFlight, true)}
               {renderSection('transfers_section_failed', partitioned.failed)}
+              {renderSection('transfers_section_cancelled', partitioned.cancelled)}
               {renderSection('transfers_section_completed', partitioned.finished)}
             </>
           )}

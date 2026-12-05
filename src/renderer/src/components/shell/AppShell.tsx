@@ -1,5 +1,12 @@
-import React from 'react';
-import type { UserProfile, StorageQuota, ThemeMode } from '../../../../shared/types';
+import React, { useEffect, useRef } from 'react';
+import { AlertTriangle } from 'lucide-react';
+import type {
+  UserProfile,
+  StorageQuota,
+  ThemeMode,
+  RemovedDownloadNotice
+} from '../../../../shared/types';
+import { getTranslation } from '../../../../shared/i18n/translations';
 import { useShellState } from '../../hooks/useShellState';
 import { NavigationRail } from './NavigationRail';
 import { DirectoryTreePanel } from '../tree/DirectoryTreePanel';
@@ -81,7 +88,8 @@ const AppShellContent: React.FC<AppShellProps> = ({
     toggleTree,
     toggleSidebar
   } = useShellState();
-  const { refreshDirectory, isLoading: isRefreshing } = useDriveExplorerContext();
+  const { refreshDirectory, reloadCurrentDirectory, isLoading: isRefreshing } =
+    useDriveExplorerContext();
   const {
     transfers,
     isQueueModalOpen,
@@ -96,10 +104,40 @@ const AppShellContent: React.FC<AppShellProps> = ({
     openSettingsModal,
     closeSettingsModal,
     browseDownloadDirectory,
-    resetDownloadDirectory
+    resetDownloadDirectory,
+    remoteDeletedNotice,
+    dismissRemoteDeletedNotice
   } = useDownloadContext();
   const userEmail = userProfile?.email || 'user@example.com';
   const isDark = theme === 'dark';
+
+  const lastHandledNoticeRef = useRef<RemovedDownloadNotice[] | null>(null);
+
+  useEffect(() => {
+    if (
+      remoteDeletedNotice &&
+      remoteDeletedNotice.length > 0 &&
+      lastHandledNoticeRef.current !== remoteDeletedNotice
+    ) {
+      lastHandledNoticeRef.current = remoteDeletedNotice;
+      // Reload the current folder in place. A full refreshDirectory() resets the
+      // breadcrumb stack to root and invalidates the tree/quota, which caused the
+      // visible tree + storage flicker and lost the user's current folder.
+      void reloadCurrentDirectory();
+    }
+  }, [remoteDeletedNotice, reloadCurrentDirectory]);
+
+  useEffect(() => {
+    // Keep the notice visible while the queue modal is open so it is never
+    // hidden behind the modal backdrop and auto-dismissed before being read.
+    if (remoteDeletedNotice && remoteDeletedNotice.length > 0 && !isQueueModalOpen) {
+      const timer = setTimeout(() => {
+        dismissRemoteDeletedNotice();
+      }, 6000);
+      return () => clearTimeout(timer);
+    }
+    return undefined;
+  }, [remoteDeletedNotice, dismissRemoteDeletedNotice, isQueueModalOpen]);
 
   return (
     <div
@@ -149,6 +187,37 @@ const AppShellContent: React.FC<AppShellProps> = ({
           onRefresh={refreshDirectory}
           isRefreshing={isRefreshing}
         />
+      )}
+
+      {/* Remote Deletion Notification Banner (Spec 012 US-11 / FR-16.3) */}
+      {remoteDeletedNotice && remoteDeletedNotice.length > 0 && (
+        <div
+          data-testid="remote-deletion-banner"
+          role="status"
+          className="border-b border-[#D95D1E] dark:border-[#F97316] bg-[rgba(217,93,30,0.08)] dark:bg-[rgba(249,115,22,0.14)] text-[#111315] dark:text-[#F3F4F6] px-3 py-2 flex items-center justify-between text-xs font-mono select-none z-20 shrink-0 animate-in fade-in duration-150"
+        >
+          <div className="flex items-center gap-2 overflow-hidden mr-2">
+            <AlertTriangle className="w-4 h-4 text-[#D95D1E] dark:text-[#F97316] shrink-0" />
+            <span className="truncate">
+              {remoteDeletedNotice.length === 1
+                ? getTranslation(language, 'transfer_deleted_remote_single', {
+                    name: remoteDeletedNotice[0].name
+                  })
+                : getTranslation(language, 'transfer_deleted_remote_multiple', {
+                    count: remoteDeletedNotice.length
+                  })}
+            </span>
+          </div>
+          <button
+            type="button"
+            data-testid="dismiss-remote-notice-btn"
+            onClick={dismissRemoteDeletedNotice}
+            aria-label={getTranslation(language, 'transfer_notice_dismiss')}
+            className="px-2 py-0.5 rounded-[4px] border border-[#D95D1E] dark:border-[#F97316] text-[#D95D1E] dark:text-[#F97316] hover:bg-[#D95D1E] hover:text-white dark:hover:bg-[#F97316] dark:hover:text-[#111315] font-mono text-[11px] font-semibold transition-colors uppercase cursor-pointer shrink-0"
+          >
+            [{getTranslation(language, 'transfer_notice_dismiss')}]
+          </button>
+        </div>
       )}
 
       {/* Main Workspace Body: Left Rail + Center Canvas + Right Sidebar */}
@@ -254,6 +323,8 @@ const AppShellContent: React.FC<AppShellProps> = ({
           void openContainingFolder(filePath);
         }}
         onClearCompleted={clearCompleted}
+        remoteDeletedNotice={remoteDeletedNotice}
+        onDismissRemoteNotice={dismissRemoteDeletedNotice}
         language={language}
         theme={theme}
       />

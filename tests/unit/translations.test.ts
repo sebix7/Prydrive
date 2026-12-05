@@ -620,5 +620,32 @@ describe('Bilingual Localization Dictionary (US-6 / T6 / FR-15)', () => {
       expect(getTranslation('en', 'settings_save_button')).toBe('Save');
       expect(getTranslation('es', 'settings_save_button')).toBe('Guardar');
     });
+
+    it('should accurately translate remote deletion notifications in English and Spanish (FR-16, FR-12)', () => {
+      expect(
+        getTranslation('en', 'transfer_deleted_remote_single', { name: 'report.pdf' })
+      ).toBe(
+        '"report.pdf" was deleted or moved to trash on Google Drive. The active download was cancelled and local files cleaned up.'
+      );
+      expect(
+        getTranslation('es', 'transfer_deleted_remote_single', { name: 'report.pdf' })
+      ).toBe(
+        '"report.pdf" fue eliminado o movido a la papelera en Google Drive. La descarga activa fue cancelada y se limpiaron los archivos locales.'
+      );
+
+      expect(
+        getTranslation('en', 'transfer_deleted_remote_multiple', { count: 3 })
+      ).toBe(
+        '3 items were deleted or moved to trash on Google Drive. In-flight downloads were cancelled and local files cleaned up.'
+      );
+      expect(
+        getTranslation('es', 'transfer_deleted_remote_multiple', { count: 3 })
+      ).toBe(
+        '3 elementos fueron eliminados o movidos a la papelera en Google Drive. Las descargas en curso fueron canceladas y se limpiaron los archivos locales.'
+      );
+
+      expect(getTranslation('en', 'transfer_notice_dismiss')).toBe('Dismiss');
+      expect(getTranslation('es', 'transfer_notice_dismiss')).toBe('Descartar');
+    });
   });
 });

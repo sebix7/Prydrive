@@ -22,9 +22,11 @@ Project memory across sessions. Maximum ~75 lines: summarize or prune obsolete i
 - `specs/010-explorer-breadcrumbs/` completed, validated (`FULFILLED`), and released in `v0.9.0`.
 - `specs/006-swiss-archive-ui/` patch updates released in `v0.9.1` (T6: Alternative C reordering; T7: header refresh button and status bar left-alignment).
 - `specs/011-item-details-popover/` completed, validated (`FULFILLED`), and released in `v0.10.0`.
-- `specs/012-download-transfers/` T1-T8 released in `v0.11.0`; T9 (US-9 queue deduplication) & T10 (US-10 cancel downloads on disconnect) implemented and verified green.
+- `specs/012-download-transfers/` T1-T8 released in `v0.11.0`; T9, T10, and T11 (US-11 in-flight remote deletion monitoring, auto-refresh & notification) implemented and verified green.
+- US-11 hardening (bugfix pass): cancelled transfers now render in their own modal section; remote deletion reloads the active folder in place (`reloadCurrentDirectory`) instead of resetting navigation; late progress snapshots for removed transfers are suppressed in Main and Renderer; the deletion notice is mirrored inside the Download Queue Modal (auto-dismiss paused while it is open).
 
 ## Decisions (and why)
+- **Zero-idle in-flight remote deletion monitoring**: 5s timer strictly runs when in-flight transfers exist and stops on idle, clearing partial files and notifying via Swiss Archive banner on remote trashing/deletion.
 - **Selectable details filename**: Enabled `select-text cursor-text` on filename inside item details popover for copying long names without unmounting or renaming.
 - **Details button sizing and borders alignment**: Resized details button to 26px x 26px with 1px neutral structural borders matching top header utility buttons for shell design consistency and 5px row margin.
 - **Top-right utility cluster & status bar alignment**: Relocated `Refresh` to top-right header cluster (`[Refresh] -> [Language] -> [Theme] -> [About] -> [Disconnect]`) and left-aligned folder/file counts in bottom status bar for cleaner two-column telemetry.
@@ -53,3 +55,5 @@ Project memory across sessions. Maximum ~75 lines: summarize or prune obsolete i
 - Archiver v8 is pure ESM (`ERR_REQUIRE_ESM`); use `archiver@7.0.1` and `@types/archiver@6.0.4` for native CommonJS compatibility in Electron Main process.
 - OAuth scope must be `https://www.googleapis.com/auth/drive` (never `drive.metadata.readonly`, which returns 403 Insufficient Permission on `files.get(alt=media)` and `files.export`).
 - Spec `Status:` in `spec.md` only uses `draft` or `approved` (remains `approved` after completion; never use `implemented`).
+- Never use `REFRESH_DIRECTORY` for background syncs (remote deletion, polling): it resets `folderHistory` to root and wipes the tree cache, causing visible flicker and losing the current folder. Use an in-place reload that dispatches `SET_DIRECTORY_DATA` and discards responses whose folder changed meanwhile.
+- After removing a transfer row, guard both sides: Main must stop emitting its progress (`removedTransferIds`) and the Renderer must ignore late snapshots/`startDownload` results, otherwise the row reappears.

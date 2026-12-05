@@ -1,4 +1,4 @@
-import React, { useReducer, useEffect, useCallback, useMemo } from 'react';
+import React, { useReducer, useEffect, useCallback, useMemo, useRef } from 'react';
 import type { StorageItem, FolderCrumb, FolderMetrics } from '../../../shared/types';
 import {
   type ExplorerState,
@@ -31,8 +31,14 @@ export interface UseDriveExplorerOptions {
 
 export function useDriveExplorer(options?: UseDriveExplorerOptions) {
   const [state, dispatch] = useReducer(explorerReducer, initialExplorerState);
+  const onRefreshQuotaRef = useRef(options?.onRefreshQuota);
+  onRefreshQuotaRef.current = options?.onRefreshQuota;
+  // Tracks the folder currently rendered so background reloads can discard a
+  // response that arrives after the user navigated somewhere else.
+  const activeFolderIdRef = useRef<string>(initialExplorerState.folderHistory[0].id);
 
   const currentFolder = getCurrentFolder(state.folderHistory);
+  activeFolderIdRef.current = currentFolder.id;
   const atRoot = isAtRootDirectory(state.folderHistory);
   const metrics = useMemo(
     () => calculateFolderMetrics(state.items),
@@ -160,14 +166,49 @@ export function useDriveExplorer(options?: UseDriveExplorerOptions) {
 
   const refreshDirectory = useCallback(() => {
     dispatch({ type: 'REFRESH_DIRECTORY' });
-    if (options?.onRefreshQuota) {
-      options.onRefreshQuota();
+    if (onRefreshQuotaRef.current) {
+      onRefreshQuotaRef.current();
     }
-  }, [options?.onRefreshQuota]);
+  }, []);
 
   const retryCurrentDirectory = useCallback(() => {
     dispatch({ type: 'RETRY_CURRENT_DIRECTORY' });
   }, []);
+
+  /**
+   * Silently re-fetches the active directory contents without resetting the
+   * navigation stack, the folder tree cache, or the storage quota widget.
+   * Used by background events (e.g. remote deletion detection) so the list
+   * reflects the change in place without any visible flicker.
+   */
+  const reloadCurrentDirectory = useCallback(async (): Promise<void> => {
+    if (!window.api?.storage?.listDirectory) {
+      return;
+    }
+    const targetFolderId = currentFolder.id;
+    try {
+      const result = await window.api.storage.listDirectory({
+        folderId: targetFolderId,
+        pageSize: 50
+      });
+      // Drop the response if the user navigated away while it was in flight;
+      // otherwise it would overwrite the newly opened folder's contents.
+      if (activeFolderIdRef.current !== targetFolderId) {
+        return;
+      }
+      if (result.success && result.data) {
+        dispatch({
+          type: 'SET_DIRECTORY_DATA',
+          payload: {
+            items: result.data.items,
+            nextPageToken: result.data.nextPageToken
+          }
+        });
+      }
+    } catch {
+      // Silent refresh: keep the currently rendered items on transient errors.
+    }
+  }, [currentFolder.id]);
 
   return {
     folderHistory: state.folderHistory,
@@ -186,6 +227,7 @@ export function useDriveExplorer(options?: UseDriveExplorerOptions) {
     navigateUp,
     navigateToFolderStack,
     refreshDirectory,
+    reloadCurrentDirectory,
     retryCurrentDirectory,
     loadMoreItems,
     handleScroll

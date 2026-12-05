@@ -9,7 +9,8 @@ import type {
   ListDirectoryResult,
   DownloadStartParams,
   DownloadTransferItem,
-  DownloadSettings
+  DownloadSettings,
+  RemovedDownloadNotice
 } from '../shared/types';
 
 export const api = {
@@ -64,6 +65,21 @@ export const api = {
       ipcRenderer.on(IPC_CHANNELS.DOWNLOAD_PROGRESS_EVENT, listener);
       return () => {
         ipcRenderer.removeListener(IPC_CHANNELS.DOWNLOAD_PROGRESS_EVENT, listener);
+      };
+    },
+    verifyInFlightDownloads: (): Promise<IpcResult<void>> => {
+      return ipcRenderer.invoke(IPC_CHANNELS.DOWNLOAD_VERIFY_IN_FLIGHT);
+    },
+    onRemoteDeleted: (callback: (items: RemovedDownloadNotice[]) => void): (() => void) => {
+      const listener = (
+        _event: Electron.IpcRendererEvent,
+        items: RemovedDownloadNotice[]
+      ): void => {
+        callback(items);
+      };
+      ipcRenderer.on(IPC_CHANNELS.DOWNLOAD_REMOTE_DELETED_EVENT, listener);
+      return () => {
+        ipcRenderer.removeListener(IPC_CHANNELS.DOWNLOAD_REMOTE_DELETED_EVENT, listener);
       };
     }
   }

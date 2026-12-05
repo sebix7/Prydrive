@@ -457,4 +457,169 @@ describe('Download Action Button & Row Clearance Flow (Spec 012 US-1 / T1 / FR-1
       expect(getTranslation('es', 'settings_reset_button')).toBe('Restablecer');
     });
   });
+
+  describe('In-Flight Remote Deletion Monitoring, Auto-Refresh & Notification (Spec 012 US-11 / T11 / FR-16, EC-21..EC-25)', () => {
+    const menuBarSource = readFileSync(
+      resolve(__dirname, '../../src/renderer/src/components/shell/MenuBar.tsx'),
+      'utf-8'
+    );
+    const appShellSource = readFileSync(
+      resolve(__dirname, '../../src/renderer/src/components/shell/AppShell.tsx'),
+      'utf-8'
+    );
+    const downloadContextSource = readFileSync(
+      resolve(__dirname, '../../src/renderer/src/context/DownloadContext.tsx'),
+      'utf-8'
+    );
+    const preloadSource = readFileSync(
+      resolve(__dirname, '../../src/preload/index.ts'),
+      'utf-8'
+    );
+    const queueManagerSource = readFileSync(
+      resolve(__dirname, '../../src/main/core/download-queue-manager.ts'),
+      'utf-8'
+    );
+
+    it('should trigger in-flight verification on top header Refresh button click (FR-16.4)', () => {
+      expect(menuBarSource).toContain('data-testid="header-refresh-btn"');
+      expect(menuBarSource).toContain('verifyInFlightDownloads');
+    });
+
+    it('should wire zero-idle 5s monitoring loop and remote deletion verification in DownloadQueueManager (FR-16.1, FR-16.2, EC-21..EC-25)', () => {
+      expect(queueManagerSource).toContain('ensureMonitoringTimer');
+      expect(queueManagerSource).toContain('stopMonitoringTimer');
+      expect(queueManagerSource).toContain('verifyInFlightTransfers');
+      expect(queueManagerSource).toContain('isVerifyingInFlight');
+      expect(queueManagerSource).toContain('onRemoteDeleted');
+      expect(queueManagerSource).toContain('5000');
+    });
+
+    it('should expose verifyInFlightDownloads and onRemoteDeleted in preload security bridge (NFR-3)', () => {
+      expect(preloadSource).toContain('verifyInFlightDownloads');
+      expect(preloadSource).toContain('onRemoteDeleted');
+      expect(preloadSource).toContain('DOWNLOAD_VERIFY_IN_FLIGHT');
+      expect(preloadSource).toContain('DOWNLOAD_REMOTE_DELETED_EVENT');
+    });
+
+    it('should maintain remoteDeletedNotice state, filter deleted transfers, and expose dismissal in DownloadContext (FR-16.3)', () => {
+      expect(downloadContextSource).toContain('remoteDeletedNotice');
+      expect(downloadContextSource).toContain('dismissRemoteDeletedNotice');
+      expect(downloadContextSource).toContain('onRemoteDeleted');
+    });
+
+    it('should render dismissible Swiss Archive banner and reload the active directory in place in AppShell (FR-16.3, FR-12)', () => {
+      expect(appShellSource).toContain('data-testid="remote-deletion-banner"');
+      expect(appShellSource).toContain('data-testid="dismiss-remote-notice-btn"');
+      expect(appShellSource).toContain('transfer_deleted_remote_single');
+      expect(appShellSource).toContain('transfer_deleted_remote_multiple');
+      expect(appShellSource).toContain('transfer_notice_dismiss');
+      expect(appShellSource).toContain('6000');
+      expect(appShellSource).toContain('reloadCurrentDirectory');
+
+      // A full refreshDirectory() resets the breadcrumb stack to root and wipes
+      // the tree/quota, which caused visible flicker and lost the current folder.
+      const noticeEffect = appShellSource.slice(
+        appShellSource.indexOf('lastHandledNoticeRef.current = remoteDeletedNotice;'),
+        appShellSource.indexOf('}, [remoteDeletedNotice, reloadCurrentDirectory]);')
+      );
+      expect(noticeEffect).toContain('void reloadCurrentDirectory()');
+      expect(noticeEffect).not.toContain('refreshDirectory();');
+    });
+
+    it('should mirror the remote deletion notice inside the Download Queue Modal and keep it visible while open (FR-16.3, FR-12)', () => {
+      const queueModalSource = readFileSync(
+        resolve(__dirname, '../../src/renderer/src/components/transfer/DownloadQueueModal.tsx'),
+        'utf-8'
+      );
+
+      expect(queueModalSource).toContain('data-testid="download-queue-remote-deleted-notice"');
+      expect(queueModalSource).toContain('data-testid="download-queue-dismiss-notice-btn"');
+      expect(queueModalSource).toContain('transfer_deleted_remote_single');
+      expect(queueModalSource).toContain('transfer_deleted_remote_multiple');
+      expect(queueModalSource).toContain('onDismissRemoteNotice');
+
+      // AppShell feeds the same notice into the modal
+      expect(appShellSource).toContain('remoteDeletedNotice={remoteDeletedNotice}');
+      expect(appShellSource).toContain('onDismissRemoteNotice={dismissRemoteDeletedNotice}');
+
+      // Auto-dismiss must pause while the queue modal is open
+      const autoDismissEffect = appShellSource.slice(
+        appShellSource.indexOf('// Keep the notice visible while the queue modal is open'),
+        appShellSource.indexOf('}, [remoteDeletedNotice, dismissRemoteDeletedNotice, isQueueModalOpen]);')
+      );
+      expect(autoDismissEffect).toContain('!isQueueModalOpen');
+    });
+
+    it('should reload the active folder without a navigation reset or stale-response overwrite (FR-16.3)', () => {
+      const useDriveExplorerSource = readFileSync(
+        resolve(__dirname, '../../src/renderer/src/hooks/useDriveExplorer.ts'),
+        'utf-8'
+      );
+
+      expect(useDriveExplorerSource).toContain('reloadCurrentDirectory');
+      expect(useDriveExplorerSource).toContain("type: 'SET_DIRECTORY_DATA'");
+      // Silent reload must never dispatch REFRESH_DIRECTORY (which resets navigation)
+      const reloadBlock = useDriveExplorerSource.slice(
+        useDriveExplorerSource.indexOf('const reloadCurrentDirectory'),
+        useDriveExplorerSource.indexOf('}, [currentFolder.id]);')
+      );
+      expect(reloadBlock).not.toContain('REFRESH_DIRECTORY');
+      // A response arriving after the user navigated away must be discarded
+      expect(reloadBlock).toContain('activeFolderIdRef.current !== targetFolderId');
+    });
+
+    it('should present cancelled transfers in their own section instead of the Completed section (FR-7.2)', () => {
+      const queueModalSource = readFileSync(
+        resolve(__dirname, '../../src/renderer/src/components/transfer/DownloadQueueModal.tsx'),
+        'utf-8'
+      );
+
+      expect(queueModalSource).toContain("renderSection('transfers_section_cancelled', partitioned.cancelled)");
+      expect(getTranslation('en', 'transfers_section_cancelled')).toBe('Cancelled');
+      expect(getTranslation('es', 'transfers_section_cancelled')).toBe('Canceladas');
+    });
+
+    it('should suppress progress snapshots for transfers already removed by remote deletion (FR-16.2)', () => {
+      expect(queueManagerSource).toContain('removedTransferIds');
+      const emitBlock = queueManagerSource.slice(
+        queueManagerSource.indexOf('private emitProgress'),
+        queueManagerSource.indexOf('private emitRemoteDeleted')
+      );
+      expect(emitBlock).toContain('this.removedTransferIds.has(item.id)');
+    });
+
+    it('should keep the last known quota visible during background refreshes instead of flashing the skeleton (FR-9)', () => {
+      const quotaBarSource = readFileSync(
+        resolve(__dirname, '../../src/renderer/src/components/storage/QuotaBar.tsx'),
+        'utf-8'
+      );
+
+      // Skeleton only for the very first load; a refresh with existing data keeps the bar
+      expect(quotaBarSource).toContain('if (isLoading && !quota)');
+    });
+
+    it('should stabilize refreshDirectory & loadQuota callbacks and guard single-shot refresh per remote deletion notice to prevent API quota loops', () => {
+      const appSource = readFileSync(
+        resolve(__dirname, '../../src/renderer/src/App.tsx'),
+        'utf-8'
+      );
+      const useDriveExplorerSource = readFileSync(
+        resolve(__dirname, '../../src/renderer/src/hooks/useDriveExplorer.ts'),
+        'utf-8'
+      );
+      const triggerSource = readFileSync(
+        resolve(__dirname, '../../src/renderer/src/components/transfer/FloatingTransferTrigger.tsx'),
+        'utf-8'
+      );
+
+      expect(appSource).toContain('const loadQuota = useCallback(async () => {');
+      expect(useDriveExplorerSource).toContain('onRefreshQuotaRef');
+      expect(useDriveExplorerSource.replace(/\r\n/g, '\n')).toContain(
+        "dispatch({ type: 'REFRESH_DIRECTORY' });\n    if (onRefreshQuotaRef.current) {\n      onRefreshQuotaRef.current();\n    }\n  }, []);"
+      );
+      expect(appShellSource).toContain('lastHandledNoticeRef');
+      expect(triggerSource).toContain('transfersRemoved');
+      expect(queueManagerSource).toContain('controller.signal.aborted ||');
+    });
+  });
 });

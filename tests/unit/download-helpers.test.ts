@@ -270,7 +270,7 @@ describe('Download Pure Helpers (Spec 012 US-2 / T2 / FR-3.4, FR-4, FR-5, EC-2, 
       destinationPath: `/downloads/item-${id}.pdf`
     });
 
-    it('should partition transfers into active/queued, failed, and completed/cancelled sections', () => {
+    it('should partition transfers into active/queued, failed, cancelled, and completed sections', () => {
       const list = [
         makeItem('1', 'completed'),
         makeItem('2', 'downloading'),
@@ -282,7 +282,9 @@ describe('Download Pure Helpers (Spec 012 US-2 / T2 / FR-3.4, FR-4, FR-5, EC-2, 
       const partitioned = partitionTransfersByStatus(list);
       expect(partitioned.inFlight.map((i) => i.id)).toEqual(['2', '3']);
       expect(partitioned.failed.map((i) => i.id)).toEqual(['4']);
-      expect(partitioned.finished.map((i) => i.id)).toEqual(['1', '5']);
+      // Cancelled transfers must not be presented under the "Completed" section.
+      expect(partitioned.cancelled.map((i) => i.id)).toEqual(['5']);
+      expect(partitioned.finished.map((i) => i.id)).toEqual(['1']);
       expect(partitioned.completedCount).toBe(1);
       expect(partitioned.activeCount).toBe(2);
       expect(partitioned.hasClearable).toBe(true);

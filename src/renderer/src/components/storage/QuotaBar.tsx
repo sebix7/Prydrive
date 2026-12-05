@@ -23,8 +23,9 @@ export const QuotaBar: React.FC<QuotaBarProps> = ({
 }) => {
   const isDark = variant === 'dark';
 
-  // Skeleton State (FR-9)
-  if (isLoading) {
+  // Skeleton State (FR-9): only on the initial load. During background refreshes
+  // keep showing the last known quota instead of flashing the skeleton.
+  if (isLoading && !quota) {
     return (
       <div
         data-testid="quota-skeleton"

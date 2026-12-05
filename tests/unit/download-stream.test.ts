@@ -517,4 +517,423 @@ describe('Folder Archive Streaming Progress & Resilience (Spec 012 US-2 / FR-4, 
       }
     });
   });
+
+  describe('Remote Deletion Monitoring & Auto-Refresh (Spec 012 US-11 / T11 / FR-16, EC-21..EC-25)', () => {
+    it('should start 5-second monitoring timer on enqueue and stop when idle or cleared (FR-16.1, EC-21)', async () => {
+      const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'prydrive-timer-test-'));
+      const fakeSettings = { getSettings: () => ({ defaultDownloadPath: tempDir }) };
+      const fakeTokenStorage = {
+        loadSession: async () => ({ refreshToken: 'mock-rt', email: 'a@b.com', savedAt: Date.now() })
+      };
+      const fakeGoogleClient = {
+        getDriveClient: () =>
+          ({
+            files: {
+              get: async () => {
+                const stream = new PassThrough();
+                stream.end();
+                return { data: stream };
+              }
+            }
+          }) as unknown as drive_v3.Drive
+      };
+
+      const manager = new DownloadQueueManager(
+        fakeSettings as never,
+        fakeTokenStorage as never,
+        fakeGoogleClient as never
+      );
+
+      // Initially idle: timer must be null
+      expect((manager as unknown as { isMonitoring: boolean }).isMonitoring).toBe(false);
+
+      const item = manager.enqueue({
+        driveItemId: 'item-timer',
+        name: 'timer-file.bin',
+        isDirectory: false,
+        iconType: 'file',
+        totalBytes: 100
+      });
+
+      // Active item enqueued: timer must be started
+      expect((manager as unknown as { isMonitoring: boolean }).isMonitoring).toBe(true);
+
+      // Cancelling/clearing: timer must stop immediately
+      manager.cancelAllAndClear();
+      expect((manager as unknown as { isMonitoring: boolean }).isMonitoring).toBe(false);
+
+      try {
+        fs.rmSync(tempDir, { recursive: true, force: true });
+      } catch {
+        // Ignore cleanup errors
+      }
+    });
+
+    it('should abort active stream, delete partial file, remove from queue, and emit remote-deleted event when remote file is trashed (FR-16.2, EC-22)', async () => {
+      const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'prydrive-trash-test-'));
+      let chunkWrittenResolve!: () => void;
+      const chunkWrittenPromise = new Promise<void>((resolve) => {
+        chunkWrittenResolve = resolve;
+      });
+
+      const openStreams: PassThrough[] = [];
+      let isFileTrashed = false;
+
+      const mockDrive = {
+        files: {
+          get: async ({ fileId, alt, fields }: { fileId: string; alt?: string; fields?: string }) => {
+            if (fields?.includes('trashed')) {
+              return { data: { id: fileId, trashed: isFileTrashed } };
+            }
+            const slowStream = new PassThrough();
+            openStreams.push(slowStream);
+            slowStream.write(Buffer.from('some-data-stream-bytes'));
+            setTimeout(() => chunkWrittenResolve(), 30);
+            return { data: slowStream };
+          }
+        }
+      } as unknown as drive_v3.Drive;
+
+      const fakeSettings = { getSettings: () => ({ defaultDownloadPath: tempDir }) };
+      const fakeTokenStorage = {
+        loadSession: async () => ({ refreshToken: 'mock-rt', email: 'a@b.com', savedAt: Date.now() })
+      };
+      const fakeGoogleClient = { getDriveClient: () => mockDrive };
+
+      const manager = new DownloadQueueManager(
+        fakeSettings as never,
+        fakeTokenStorage as never,
+        fakeGoogleClient as never
+      );
+
+      const removedEvents: Array<Array<{ id: string; name: string; driveItemId: string }>> = [];
+      manager.onRemoteDeleted((items) => {
+        removedEvents.push(items);
+      });
+
+      try {
+        const item = manager.enqueue({
+          driveItemId: 'file-to-trash',
+          name: 'trashed-doc.pdf',
+          isDirectory: false,
+          iconType: 'pdf',
+          totalBytes: 50000
+        });
+
+        await chunkWrittenPromise;
+        expect(fs.existsSync(item.destinationPath)).toBe(true);
+        expect(manager.getQueue()).toHaveLength(1);
+
+        // Remote deletion happens on Drive
+        isFileTrashed = true;
+
+        // Run verification tick
+        await manager.verifyInFlightTransfers();
+
+        // Must emit remote deleted notice
+        expect(removedEvents).toHaveLength(1);
+        expect(removedEvents[0]).toEqual([
+          { id: item.id, name: item.name, driveItemId: 'file-to-trash' }
+        ]);
+
+        // Item must be removed from queue
+        expect(manager.getQueue()).toEqual([]);
+
+        // Allow writeStream close & disk unlink to settle
+        await new Promise((r) => setTimeout(r, 60));
+
+        // Partial file on disk must be cleanly deleted
+        expect(fs.existsSync(item.destinationPath)).toBe(false);
+      } finally {
+        openStreams.forEach((s) => s.destroy());
+        try {
+          fs.rmSync(tempDir, { recursive: true, force: true });
+        } catch {
+          // Ignore cleanup errors
+        }
+      }
+    });
+
+    it('should abort active stream, remove from queue, and emit event when remote file returns 404 Not Found (FR-16.2, EC-22)', async () => {
+      const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'prydrive-404-test-'));
+      let chunkWrittenResolve!: () => void;
+      const chunkWrittenPromise = new Promise<void>((resolve) => {
+        chunkWrittenResolve = resolve;
+      });
+
+      const openStreams: PassThrough[] = [];
+      let return404 = false;
+
+      const mockDrive = {
+        files: {
+          get: async ({ fileId, fields }: { fileId: string; fields?: string }) => {
+            if (fields?.includes('trashed')) {
+              if (return404) {
+                const err = new Error('File not found') as Error & { status?: number };
+                err.status = 404;
+                throw err;
+              }
+              return { data: { id: fileId, trashed: false } };
+            }
+            const slowStream = new PassThrough();
+            openStreams.push(slowStream);
+            slowStream.write(Buffer.from('stream-data-bytes'));
+            setTimeout(() => chunkWrittenResolve(), 30);
+            return { data: slowStream };
+          }
+        }
+      } as unknown as drive_v3.Drive;
+
+      const fakeSettings = { getSettings: () => ({ defaultDownloadPath: tempDir }) };
+      const fakeTokenStorage = {
+        loadSession: async () => ({ refreshToken: 'mock-rt', email: 'a@b.com', savedAt: Date.now() })
+      };
+      const fakeGoogleClient = { getDriveClient: () => mockDrive };
+
+      const manager = new DownloadQueueManager(
+        fakeSettings as never,
+        fakeTokenStorage as never,
+        fakeGoogleClient as never
+      );
+
+      const removedEvents: Array<Array<{ id: string; name: string; driveItemId: string }>> = [];
+      manager.onRemoteDeleted((items) => {
+        removedEvents.push(items);
+      });
+
+      try {
+        const item = manager.enqueue({
+          driveItemId: 'file-deleted-permanently',
+          name: 'deleted.zip',
+          isDirectory: false,
+          iconType: 'archive',
+          totalBytes: 20000
+        });
+
+        await chunkWrittenPromise;
+        expect(fs.existsSync(item.destinationPath)).toBe(true);
+
+        return404 = true;
+        await manager.verifyInFlightTransfers();
+
+        expect(removedEvents).toHaveLength(1);
+        expect(removedEvents[0][0].driveItemId).toBe('file-deleted-permanently');
+        expect(manager.getQueue()).toEqual([]);
+
+        await new Promise((r) => setTimeout(r, 60));
+        expect(fs.existsSync(item.destinationPath)).toBe(false);
+      } finally {
+        openStreams.forEach((s) => s.destroy());
+        try {
+          fs.rmSync(tempDir, { recursive: true, force: true });
+        } catch {
+          // Ignore cleanup errors
+        }
+      }
+    });
+
+    it('should ignore transient errors (HTTP 500, 503, timeout) during verification and keep download active (EC-23)', async () => {
+      const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'prydrive-transient-test-'));
+      let chunkWrittenResolve!: () => void;
+      const chunkWrittenPromise = new Promise<void>((resolve) => {
+        chunkWrittenResolve = resolve;
+      });
+
+      const openStreams: PassThrough[] = [];
+
+      const mockDrive = {
+        files: {
+          get: async ({ fileId, fields }: { fileId: string; fields?: string }) => {
+            if (fields?.includes('trashed')) {
+              const err = new Error('Backend error: 503 Service Unavailable') as Error & { status?: number };
+              err.status = 503;
+              throw err;
+            }
+            const slowStream = new PassThrough();
+            openStreams.push(slowStream);
+            slowStream.write(Buffer.from('slow-stream-bytes'));
+            setTimeout(() => chunkWrittenResolve(), 30);
+            return { data: slowStream };
+          }
+        }
+      } as unknown as drive_v3.Drive;
+
+      const fakeSettings = { getSettings: () => ({ defaultDownloadPath: tempDir }) };
+      const fakeTokenStorage = {
+        loadSession: async () => ({ refreshToken: 'mock-rt', email: 'a@b.com', savedAt: Date.now() })
+      };
+      const fakeGoogleClient = { getDriveClient: () => mockDrive };
+
+      const manager = new DownloadQueueManager(
+        fakeSettings as never,
+        fakeTokenStorage as never,
+        fakeGoogleClient as never
+      );
+
+      const removedEvents: unknown[] = [];
+      manager.onRemoteDeleted((items) => removedEvents.push(items));
+
+      try {
+        const item = manager.enqueue({
+          driveItemId: 'file-resilient',
+          name: 'resilient.bin',
+          isDirectory: false,
+          iconType: 'file',
+          totalBytes: 10000
+        });
+
+        await chunkWrittenPromise;
+        expect(manager.getQueue()).toHaveLength(1);
+
+        // Verification fails with 503
+        await manager.verifyInFlightTransfers();
+
+        // Download must NOT be aborted, no removed events, transfer remains downloading
+        expect(removedEvents).toHaveLength(0);
+        expect(manager.getQueue()).toHaveLength(1);
+        expect(manager.getQueue()[0].status).toBe('downloading');
+      } finally {
+        openStreams.forEach((s) => s.destroy());
+        manager.cancelAllAndClear();
+        try {
+          fs.rmSync(tempDir, { recursive: true, force: true });
+        } catch {
+          // Ignore cleanup errors
+        }
+      }
+    });
+
+    it('should guard against overlapping concurrent verifyInFlightTransfers runs (EC-25)', async () => {
+      const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'prydrive-overlap-test-'));
+      let verifyCalls = 0;
+
+      const mockDrive = {
+        files: {
+          get: async ({ fields }: { fields?: string }) => {
+            if (fields?.includes('trashed')) {
+              verifyCalls++;
+              await new Promise((r) => setTimeout(r, 60));
+              return { data: { trashed: false } };
+            }
+            const slowStream = new PassThrough();
+            return { data: slowStream };
+          }
+        }
+      } as unknown as drive_v3.Drive;
+
+      const fakeSettings = { getSettings: () => ({ defaultDownloadPath: tempDir }) };
+      const fakeTokenStorage = {
+        loadSession: async () => ({ refreshToken: 'mock-rt', email: 'a@b.com', savedAt: Date.now() })
+      };
+      const fakeGoogleClient = { getDriveClient: () => mockDrive };
+
+      const manager = new DownloadQueueManager(
+        fakeSettings as never,
+        fakeTokenStorage as never,
+        fakeGoogleClient as never
+      );
+
+      try {
+        manager.enqueue({
+          driveItemId: 'item-concurrency',
+          name: 'file.bin',
+          isDirectory: false,
+          iconType: 'file',
+          totalBytes: 100
+        });
+
+        // Trigger two verify passes simultaneously
+        const p1 = manager.verifyInFlightTransfers();
+        const p2 = manager.verifyInFlightTransfers();
+        await Promise.all([p1, p2]);
+
+        // Second call should return immediately without issuing extra drive calls
+        expect(verifyCalls).toBe(1);
+      } finally {
+        manager.cancelAllAndClear();
+        try {
+          fs.rmSync(tempDir, { recursive: true, force: true });
+        } catch {
+          // Ignore cleanup errors
+        }
+      }
+    });
+    it('should never re-emit progress snapshots for a transfer removed by remote deletion (FR-16.2)', async () => {
+      const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'prydrive-ghost-test-'));
+      let chunkWrittenResolve!: () => void;
+      const chunkWrittenPromise = new Promise<void>((resolve) => {
+        chunkWrittenResolve = resolve;
+      });
+
+      const openStreams: PassThrough[] = [];
+      let isFileTrashed = false;
+
+      const mockDrive = {
+        files: {
+          get: async ({ fileId, fields }: { fileId: string; fields?: string }) => {
+            if (fields?.includes('trashed')) {
+              return { data: { id: fileId, trashed: isFileTrashed } };
+            }
+            const stream = new PassThrough();
+            openStreams.push(stream);
+            stream.write(Buffer.from('late-progress-payload'));
+            setTimeout(() => chunkWrittenResolve(), 20);
+            return { data: stream };
+          }
+        }
+      } as unknown as drive_v3.Drive;
+
+      const fakeSettings = { getSettings: () => ({ defaultDownloadPath: tempDir }) };
+      const fakeTokenStorage = {
+        loadSession: async () => ({ refreshToken: 'mock-rt', email: 'a@b.com', savedAt: Date.now() })
+      };
+      const fakeGoogleClient = { getDriveClient: () => mockDrive };
+
+      const manager = new DownloadQueueManager(
+        fakeSettings as never,
+        fakeTokenStorage as never,
+        fakeGoogleClient as never
+      );
+
+      const progressIds: string[] = [];
+      manager.onProgress((item) => progressIds.push(item.id));
+      const removedEvents: unknown[] = [];
+      manager.onRemoteDeleted((items) => removedEvents.push(items));
+
+      try {
+        const item = manager.enqueue({
+          driveItemId: 'file-vanishing',
+          name: 'vanishing.bin',
+          isDirectory: false,
+          iconType: 'file',
+          totalBytes: 40000
+        });
+
+        await chunkWrittenPromise;
+        isFileTrashed = true;
+        await manager.verifyInFlightTransfers();
+        expect(removedEvents).toHaveLength(1);
+
+        const emittedBeforeRemoval = progressIds.filter((id) => id === item.id).length;
+
+        // Simulate a late snapshot produced while the aborted stream was closing.
+        // It must be swallowed so the Renderer never resurrects the removed row.
+        (
+          manager as unknown as { emitProgress: (transfer: DownloadTransferItem) => void }
+        ).emitProgress({ ...item, status: 'completed', progressPercent: 100 });
+
+        await new Promise((r) => setTimeout(r, 30));
+
+        expect(progressIds.filter((id) => id === item.id).length).toBe(emittedBeforeRemoval);
+      } finally {
+        openStreams.forEach((s) => s.destroy());
+        manager.cancelAllAndClear();
+        try {
+          fs.rmSync(tempDir, { recursive: true, force: true });
+        } catch {
+          // Ignore cleanup errors
+        }
+      }
+    });
+  });
 });

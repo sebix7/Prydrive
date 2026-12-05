@@ -2,7 +2,8 @@ import * as fs from 'fs';
 import * as path from 'path';
 import type {
   DownloadTransferItem,
-  DownloadStartParams
+  DownloadStartParams,
+  RemovedDownloadNotice
 } from '../../shared/types';
 import {
   calculateTransferPercent,
@@ -23,6 +24,16 @@ export class DownloadQueueManager {
   private activeTransfer: DownloadTransferItem | null = null;
   private readonly abortControllers = new Map<string, AbortController>();
   private readonly listeners: Array<(item: DownloadTransferItem) => void> = [];
+  private readonly remoteDeletedListeners: Array<(items: RemovedDownloadNotice[]) => void> = [];
+  /**
+   * Transfer IDs removed because their Drive item was deleted/trashed remotely.
+   * Progress snapshots for these IDs must never be emitted again: a late snapshot
+   * arriving after the removal event would resurrect the transfer in the Renderer
+   * and could surface it as a stale "completed" entry.
+   */
+  private readonly removedTransferIds = new Set<string>();
+  private monitorTimer: NodeJS.Timeout | null = null;
+  private isVerifyingInFlight = false;
 
   private readonly settingsStorage: DownloadSettingsStorage;
   private readonly tokenStorage: TokenStorage;
@@ -38,6 +49,10 @@ export class DownloadQueueManager {
     this.googleClient = googleClient || new GoogleAuthClient();
   }
 
+  get isMonitoring(): boolean {
+    return this.monitorTimer !== null;
+  }
+
   onProgress(listener: (item: DownloadTransferItem) => void): () => void {
     this.listeners.push(listener);
     return () => {
@@ -48,7 +63,21 @@ export class DownloadQueueManager {
     };
   }
 
+  onRemoteDeleted(listener: (items: RemovedDownloadNotice[]) => void): () => void {
+    this.remoteDeletedListeners.push(listener);
+    return () => {
+      const idx = this.remoteDeletedListeners.indexOf(listener);
+      if (idx !== -1) {
+        this.remoteDeletedListeners.splice(idx, 1);
+      }
+    };
+  }
+
   private emitProgress(item: DownloadTransferItem): void {
+    // Never broadcast snapshots for transfers already removed by remote deletion.
+    if (this.removedTransferIds.has(item.id)) {
+      return;
+    }
     const snapshot = { ...item };
     for (const listener of this.listeners) {
       try {
@@ -56,6 +85,38 @@ export class DownloadQueueManager {
       } catch {
         // Suppress listener errors
       }
+    }
+  }
+
+  private emitRemoteDeleted(items: RemovedDownloadNotice[]): void {
+    const snapshot = [...items];
+    for (const listener of this.remoteDeletedListeners) {
+      try {
+        listener(snapshot);
+      } catch {
+        // Suppress listener errors
+      }
+    }
+  }
+
+  private hasInFlightTransfers(): boolean {
+    return this.queue.some(
+      (item) => item.status === 'downloading' || item.status === 'queued'
+    );
+  }
+
+  private ensureMonitoringTimer(): void {
+    if (this.monitorTimer === null && this.hasInFlightTransfers()) {
+      this.monitorTimer = setInterval(() => {
+        void this.verifyInFlightTransfers();
+      }, 5000);
+    }
+  }
+
+  private stopMonitoringTimer(): void {
+    if (this.monitorTimer !== null) {
+      clearInterval(this.monitorTimer);
+      this.monitorTimer = null;
     }
   }
 
@@ -134,6 +195,7 @@ export class DownloadQueueManager {
 
     this.queue.push(item);
     this.emitProgress(item);
+    this.ensureMonitoringTimer();
 
     // Trigger queue processing asynchronously
     void this.processQueue();
@@ -216,9 +278,28 @@ export class DownloadQueueManager {
         });
       }
 
-      nextItem.status = 'completed';
-      nextItem.progressPercent = 100;
-      nextItem.completedAt = Date.now();
+      // Read through the declared type: TypeScript narrows `status` to the
+      // literal assigned above, but it may have been mutated asynchronously
+      // by verifyInFlightTransfers() while the stream was running.
+      const statusAfterStream = (nextItem as DownloadTransferItem).status;
+      if (
+        controller.signal.aborted ||
+        statusAfterStream === 'cancelled' ||
+        !this.queue.includes(nextItem)
+      ) {
+        nextItem.status = 'cancelled';
+        try {
+          if (fs.existsSync(nextItem.destinationPath)) {
+            fs.unlinkSync(nextItem.destinationPath);
+          }
+        } catch {
+          // Ignore partial file cleanup failures
+        }
+      } else {
+        nextItem.status = 'completed';
+        nextItem.progressPercent = 100;
+        nextItem.completedAt = Date.now();
+      }
     } catch (err) {
       if ((err as Error).name === 'AbortError') {
         nextItem.status = 'cancelled';
@@ -249,6 +330,9 @@ export class DownloadQueueManager {
       if (this.activeTransfer === nextItem) {
         this.activeTransfer = null;
       }
+      if (!this.hasInFlightTransfers()) {
+        this.stopMonitoringTimer();
+      }
       // Continue next queued item in FIFO order
       void this.processQueue();
     }
@@ -276,6 +360,10 @@ export class DownloadQueueManager {
       item.status = 'cancelled';
       this.emitProgress(item);
     }
+
+    if (!this.hasInFlightTransfers()) {
+      this.stopMonitoringTimer();
+    }
   }
 
   retry(transferId: string): void {
@@ -289,6 +377,7 @@ export class DownloadQueueManager {
       item.transferredBytes = 0;
       item.progressPercent = 0;
       this.emitProgress(item);
+      this.ensureMonitoringTimer();
       void this.processQueue();
     }
   }
@@ -300,10 +389,120 @@ export class DownloadQueueManager {
   }
 
   /**
+   * Checks Google Drive status for all unique in-flight driveItemId items (FR-16, EC-21..EC-25).
+   * If an item is trashed (trashed === true) or deleted (404/403), cancels stream, cleans up partial files,
+   * removes item from queue, and emits onRemoteDeleted notice.
+   */
+  async verifyInFlightTransfers(): Promise<void> {
+    if (this.isVerifyingInFlight) {
+      return;
+    }
+
+    const inFlightItems = this.queue.filter(
+      (item) => item.status === 'downloading' || item.status === 'queued'
+    );
+    if (inFlightItems.length === 0) {
+      this.stopMonitoringTimer();
+      return;
+    }
+
+    this.isVerifyingInFlight = true;
+
+    try {
+      const session = await this.tokenStorage.loadSession();
+      if (!session) {
+        return;
+      }
+
+      const drive = this.googleClient.getDriveClient(session.refreshToken);
+      const uniqueDriveItemIds = Array.from(
+        new Set(inFlightItems.map((item) => item.driveItemId))
+      );
+      const deletedDriveItemIds = new Set<string>();
+
+      for (const driveItemId of uniqueDriveItemIds) {
+        try {
+          const res = await drive.files.get({
+            fileId: driveItemId,
+            fields: 'id, trashed',
+            supportsAllDrives: true
+          });
+          if (res.data?.trashed) {
+            deletedDriveItemIds.add(driveItemId);
+          }
+        } catch (err: unknown) {
+          const errorStatus =
+            (err as { status?: number; code?: number })?.status ||
+            (err as { status?: number; code?: number })?.code;
+          if (errorStatus === 404 || errorStatus === 403) {
+            deletedDriveItemIds.add(driveItemId);
+          }
+          // Transient errors (500, 503, ECONNRESET, timeout) are ignored (EC-23)
+        }
+      }
+
+      if (deletedDriveItemIds.size > 0) {
+        const removedNotices: RemovedDownloadNotice[] = [];
+        const affectedItems = this.queue.filter(
+          (item) =>
+            (item.status === 'downloading' || item.status === 'queued') &&
+            deletedDriveItemIds.has(item.driveItemId)
+        );
+
+        for (const item of affectedItems) {
+          // Register the removal before aborting so any synchronous progress
+          // callback fired during stream teardown is suppressed.
+          this.removedTransferIds.add(item.id);
+          if (item.status === 'downloading') {
+            const controller = this.abortControllers.get(item.id);
+            if (controller) {
+              controller.abort();
+            }
+            item.status = 'cancelled';
+            try {
+              if (fs.existsSync(item.destinationPath)) {
+                fs.unlinkSync(item.destinationPath);
+              }
+            } catch {
+              // File descriptor may be closing; processQueue catch handles unlink on close
+            }
+            if (this.activeTransfer?.id === item.id) {
+              this.activeTransfer = null;
+            }
+          } else if (item.status === 'queued') {
+            item.status = 'cancelled';
+          }
+          removedNotices.push({
+            id: item.id,
+            name: item.name,
+            driveItemId: item.driveItemId
+          });
+        }
+
+        const affectedIds = new Set(affectedItems.map((i) => i.id));
+        this.queue = this.queue.filter((item) => !affectedIds.has(item.id));
+
+        this.emitRemoteDeleted(removedNotices);
+
+        if (this.activeTransfer === null) {
+          void this.processQueue();
+        }
+
+        if (!this.hasInFlightTransfers()) {
+          this.stopMonitoringTimer();
+        }
+      }
+    } finally {
+      this.isVerifyingInFlight = false;
+    }
+  }
+
+  /**
    * Immediately aborts any active transfer, removes partial files, cancels queued items,
    * and empties the in-memory queue (e.g. on account disconnect) (FR-15, EC-18, EC-19, EC-20).
    */
   cancelAllAndClear(): void {
+    this.stopMonitoringTimer();
     for (const item of this.queue) {
       if (item.status === 'downloading') {
         const controller = this.abortControllers.get(item.id);
@@ -323,6 +522,7 @@ export class DownloadQueueManager {
       }
     }
     this.abortControllers.clear();
+    this.removedTransferIds.clear();
     this.activeTransfer = null;
     this.queue = [];
   }

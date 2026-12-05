@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { WifiOff, RefreshCw, Loader2, Info } from 'lucide-react';
 import type { AuthState, UserProfile, StorageQuota, LanguageCode } from '../../shared/types';
 import { getTranslation } from '../../shared/i18n/translations';
@@ -69,7 +69,7 @@ export const App: React.FC = () => {
     }
   };
 
-  const loadQuota = async () => {
+  const loadQuota = useCallback(async () => {
     setIsLoadingQuota(true);
     setQuotaError(null);
     try {
@@ -86,7 +86,7 @@ export const App: React.FC = () => {
     } finally {
       setIsLoadingQuota(false);
     }
-  };
+  }, []);
 
   const checkSession = async () => {
     setAuthState('restoring_session');
