@@ -468,6 +468,11 @@ describe('Bilingual Localization Dictionary (US-6 / T6 / FR-15)', () => {
       'transfers_clear_completed',
       'transfers_footer_summary',
       'transfers_warning_partial',
+      // Close-window confirmation (US-12)
+      'close_confirm_title',
+      'close_confirm_desc',
+      'close_confirm_cancel',
+      'close_confirm_accept',
       // MenuBar Settings & Download Settings modal
       'menu_settings',
       'settings_modal_title',
@@ -484,8 +489,8 @@ describe('Bilingual Localization Dictionary (US-6 / T6 / FR-15)', () => {
       'export_format_pptx'
     ];
 
-    it('should have all 30 download, transfer, export, and settings keys defined and non-empty in English and Spanish (FR-12)', () => {
-      expect(requiredDownloadKeys).toHaveLength(30);
+    it('should have all 34 download, transfer, export, and settings keys defined and non-empty in English and Spanish (FR-12)', () => {
+      expect(requiredDownloadKeys).toHaveLength(34);
       requiredDownloadKeys.forEach((key) => {
         expect(translations.en[key]).toBeDefined();
         expect(translations.es[key]).toBeDefined();
@@ -646,6 +651,21 @@ describe('Bilingual Localization Dictionary (US-6 / T6 / FR-15)', () => {
 
       expect(getTranslation('en', 'transfer_notice_dismiss')).toBe('Dismiss');
       expect(getTranslation('es', 'transfer_notice_dismiss')).toBe('Descartar');
+    });
+
+    it('should accurately translate the close-window confirmation copy in English and Spanish (US-12, FR-17, FR-12)', () => {
+      expect(getTranslation('en', 'close_confirm_title')).toBe(
+        'Close with downloads in progress?'
+      );
+      expect(getTranslation('es', 'close_confirm_title')).toBe(
+        '¿Cerrar con descargas en curso?'
+      );
+
+      expect(getTranslation('en', 'close_confirm_cancel')).toBe('Keep downloading');
+      expect(getTranslation('es', 'close_confirm_cancel')).toBe('Seguir descargando');
+
+      expect(getTranslation('en', 'close_confirm_accept')).toBe('Close and cancel');
+      expect(getTranslation('es', 'close_confirm_accept')).toBe('Cerrar y cancelar');
     });
   });
 });

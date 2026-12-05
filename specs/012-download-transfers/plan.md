@@ -11,7 +11,7 @@
   - Declare `RemovedDownloadNotice`: Payload model for transfers removed due to remote deletion (`{ id: string, name: string, driveItemId: string }`).
   - Declare IPC request/response types for starting, cancelling, retrying downloads, verifying in-flight items, directory selection, and settings persistence.
 - `src/shared/ipc-channels.ts`:
-  - Register strongly typed constants: `DOWNLOAD_START`, `DOWNLOAD_CANCEL`, `DOWNLOAD_RETRY`, `DOWNLOAD_OPEN_FOLDER`, `DOWNLOAD_GET_SETTINGS`, `DOWNLOAD_SET_SETTINGS`, `DOWNLOAD_SELECT_DIRECTORY`, `DOWNLOAD_PROGRESS_EVENT`, `DOWNLOAD_VERIFY_IN_FLIGHT`, and `DOWNLOAD_REMOTE_DELETED_EVENT`.
+  - Register strongly typed constants: `DOWNLOAD_START`, `DOWNLOAD_CANCEL`, `DOWNLOAD_RETRY`, `DOWNLOAD_OPEN_FOLDER`, `DOWNLOAD_GET_SETTINGS`, `DOWNLOAD_SET_SETTINGS`, `DOWNLOAD_SELECT_DIRECTORY`, `DOWNLOAD_PROGRESS_EVENT`, `DOWNLOAD_VERIFY_IN_FLIGHT`, `DOWNLOAD_REMOTE_DELETED_EVENT`, `APP_CLOSE_REQUESTED`, `APP_CLOSE_CONFIRM`, and `APP_CLOSE_CANCEL`.
 - `src/shared/download-helpers.ts`:
   - Pure calculation and formatting functions strictly decoupled from Electron and React:
     - `calculateTransferPercent`: Deterministic progress percentage computation (0-100).
@@ -28,6 +28,9 @@
     - Settings modal: `settings_modal_title`, `settings_download_path_label`, `settings_browse_button`, `settings_reset_button`, `settings_save_button`.
     - Export menu: `export_menu_title`, `export_format_pdf`, `export_format_docx`, `export_format_xlsx`, `export_format_pptx`.
     - Remote deletion notifications: `transfer_deleted_remote_single`, `transfer_deleted_remote_multiple`, `transfer_notice_dismiss`.
+    - Close-window confirmation (US-12): `close_confirm_title`, `close_confirm_desc`, `close_confirm_cancel`, `close_confirm_accept`.
+- `src/shared/theme.ts`:
+  - Extend `TechnicalIndexContext` with `close_confirm` and resolve the strip `WORKSPACE // CLOSE GUARD` / `DOWNLOADS_IN_FLIGHT` for the close confirmation dialog (NFR-1).
 
 ### B. Main Process Infrastructure (`src/main/`)
 - `src/main/core/download-settings-storage.ts`:
@@ -38,6 +41,7 @@
   - Deduplicates pending requests by `(driveItemId, exportMimeType)` when an entry is already `queued`, allows at most one queued re-download for an item currently `downloading`, and reserves in-flight filenames (`downloading` + `queued`) alongside disk files to prevent overwrites (FR-14).
   - Exposes `cancelAllAndClear()` to immediately abort any active transfer, remove partial files, cancel all queued entries, and reset the in-memory queue upon account sign-out (FR-15).
   - Manages a zero-idle 5-second background monitoring interval timer that starts automatically when `hasInFlightTransfers` is true and stops when idle or cleared (FR-16, EC-21).
+  - Exposes a public `hasInFlightTransfers()` predicate (`downloading` or `queued`) consumed by the window close guard so the confirmation is only shown while work is pending (FR-17).
   - Implements `verifyInFlightTransfers()` guarded by a non-overlapping concurrency flag (`isVerifyingInFlight`): queries Google Drive (`drive.files.get({ fileId, fields: 'id, trashed' })`) for unique in-flight `driveItemId` items; if trashed or missing (HTTP 404/403), immediately aborts active streams, unlinks partial files, removes the transfer(s) from the queue, and emits `DOWNLOAD_REMOTE_DELETED_EVENT` (FR-16, EC-22..EC-25).
 - `src/main/operations/download-stream.ts`:
   - Stream pipeline for binary files: pipes `drive.files.get({ fileId, alt: 'media' })` directly to `fs.createWriteStream`.
@@ -52,8 +56,14 @@
   - Exposes `getAuthenticatedClient(refreshToken)` and `clearCachedClient()`, invalidating automatically when `refreshToken` changes, on `AUTH_DISCONNECT`, or on `401` / `invalid_grant` errors (EC-13, EC-14).
 - `src/main/ipc/auth-ipc.ts`:
   - Clears the cached OAuth2Client via `googleClient.clearCachedClient()` and invokes the injected `onDisconnect` callback (`sharedDownloadQueue.cancelAllAndClear()`) during `AUTH_DISCONNECT` (FR-13, FR-15).
+- `src/main/ipc/app-ipc.ts`:
+  - `AppIpcController` owns the window close guard state (`allowClose`, `closePending`) and attaches a `BrowserWindow.on('close')` listener (FR-17).
+  - Prevents the close and emits `APP_CLOSE_REQUESTED` only when `DownloadQueueManager.hasInFlightTransfers()` is true and no confirmation is already pending; repeated close attempts never stack dialogs (EC-28).
+  - Handles `APP_CLOSE_CANCEL` by clearing the pending state (downloads keep running untouched) and `APP_CLOSE_CONFIRM` by invoking `cancelAllAndClear()` (abort, partial cleanup, queue reset, monitor stop), setting `allowClose`, and closing the window exactly once (EC-9, EC-27).
+  - Resets guard state when a new window is attached so macOS window re-creation starts clean.
 - `src/main/index.ts`:
   - Instantiates a single shared `GoogleAuthClient` instance inside `app.whenReady()` and injects it into `AuthIpcController`, `StorageIpcController`, and `DownloadQueueManager` (`DownloadIpcController`), wiring `onDisconnect: () => sharedDownloadQueue.cancelAllAndClear()`.
+  - Registers the `AppIpcController` with the shared queue manager and attaches it to every created `BrowserWindow`.
 
 ### C. Preload Security Bridge (`src/preload/`)
 - `src/preload/index.ts` & `src/preload/index.d.ts`:
@@ -68,6 +78,10 @@
     - `verifyInFlightDownloads()`
     - `onProgress(callback)`
     - `onRemoteDeleted(callback)`
+  - Exposes typed `window.api.app` lifecycle methods under `contextIsolation: true`:
+    - `onCloseRequested(callback)` → subscribes to `APP_CLOSE_REQUESTED` and returns an unsubscribe function.
+    - `confirmClose()` → invokes `APP_CLOSE_CONFIRM`.
+    - `cancelClose()` → invokes `APP_CLOSE_CANCEL`.
 
 ### D. Renderer Components & State (`src/renderer/`)
 - `src/renderer/src/context/DownloadContext.tsx`:
@@ -91,6 +105,12 @@
   - Sectioned list of active, queued, completed, and failed downloads with individual actions (Cancel, Retry, Open in folder, Clear completed).
 - `src/renderer/src/components/settings/DownloadSettingsModal.tsx`:
   - Centered Swiss Archive modal for viewing and changing default download path via native directory picker.
+- `src/renderer/src/components/shell/CloseConfirmationModal.tsx`:
+  - Centered Swiss Archive `alertdialog` for the US-12 close guard (z-index above every existing modal, `WORKSPACE // CLOSE GUARD` strip).
+  - Cancel (`close-confirm-cancel-btn`) and accept (`close-confirm-accept-btn`) actions, overlay click cancels, and a capture-phase `Escape` listener that dismisses only this dialog without propagating to the Download Queue Modal (EC-26).
+  - Bilingual copy explaining that closing cancels in-flight downloads and deletes partial files (FR-17, FR-12).
+- `src/renderer/src/App.tsx`:
+  - Subscribes to `window.api.app.onCloseRequested` at the root (before any conditional render), opens `CloseConfirmationModal`, calls `confirmClose()` on accept and `cancelClose()` on cancel, and renders the dialog after the existing shell modals (FR-17).
 - `src/renderer/src/components/layout/MenuBar.tsx`:
   - Adds Settings button with `Settings` icon in top utility cluster between Theme and About.
   - Triggers in-flight download verification on clicking the top-bar Refresh button.
@@ -104,6 +124,9 @@
   - Unit tests verifying 100% dictionary parity across English and Spanish for all download and settings keys.
 - `tests/integration/download-flow.test.ts`:
   - Integration tests verifying button placement, `pr-16` clearance, event propagation prevention, floating trigger state machine, and IPC contracts.
+- `tests/integration/app-close-flow.test.ts`:
+  - Unit-level integration tests for `AppIpcController` using a mocked `ipcMain` and a fake `BrowserWindow`: idle close passes through, in-flight close is prevented and emits exactly one `APP_CLOSE_REQUESTED`, cancel leaves the queue untouched, confirm runs `cancelAllAndClear()` and closes the window once, and the `allowClose` guard prevents a close loop (FR-17, EC-9, EC-27, EC-28).
+  - Source assertions for `CloseConfirmationModal`, `App.tsx` wiring, preload `window.api.app`, IPC channel constants, and the `close_confirm` theme strip.
 
 ---
 

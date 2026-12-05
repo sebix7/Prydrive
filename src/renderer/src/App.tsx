@@ -9,6 +9,7 @@ import { AwaitingAuthModal } from './components/auth/AwaitingAuthModal';
 import { DisconnectModal } from './components/auth/DisconnectModal';
 import { AboutModal } from './components/shell/AboutModal';
 import { AppShell } from './components/shell/AppShell';
+import { CloseConfirmationModal } from './components/shell/CloseConfirmationModal';
 import { LanguageToggle } from './components/ui/LanguageToggle';
 import { ThemeToggle } from './components/ui/ThemeToggle';
 import { useTheme } from './hooks/useTheme';
@@ -44,6 +45,28 @@ export const App: React.FC = () => {
   const [isDisconnectModalOpen, setIsDisconnectModalOpen] = useState(false);
   const [isDisconnecting, setIsDisconnecting] = useState(false);
   const [isAboutModalOpen, setIsAboutModalOpen] = useState(false);
+  const [isCloseConfirmOpen, setIsCloseConfirmOpen] = useState(false);
+
+  // Window close guard: the Main Process asks for confirmation while downloads are in flight (US-12 / FR-17).
+  useEffect(() => {
+    const unsubscribe = window.api?.app?.onCloseRequested(() => {
+      setIsCloseConfirmOpen(true);
+    });
+    return () => {
+      if (typeof unsubscribe === 'function') unsubscribe();
+    };
+  }, []);
+
+  const handleConfirmWindowClose = (): void => {
+    const result = window.api?.app?.confirmClose();
+    void result?.catch(() => undefined);
+  };
+
+  const handleCancelWindowClose = (): void => {
+    setIsCloseConfirmOpen(false);
+    const result = window.api?.app?.cancelClose();
+    void result?.catch(() => undefined);
+  };
 
   const clearError = () => {
     setErrorKey(null);
@@ -362,6 +385,13 @@ export const App: React.FC = () => {
         onClose={() => setIsAboutModalOpen(false)}
         language={language}
         theme={theme}
+      />
+
+      <CloseConfirmationModal
+        isOpen={isCloseConfirmOpen}
+        language={language}
+        onConfirm={handleConfirmWindowClose}
+        onCancel={handleCancelWindowClose}
       />
     </div>
   );

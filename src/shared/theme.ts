@@ -254,7 +254,8 @@ export type TechnicalIndexContext =
   | 'workspace'
   | 'awaiting_auth'
   | 'about'
-  | 'disconnect';
+  | 'disconnect'
+  | 'close_confirm';
 
 export interface TechnicalIndexStrip {
   leftLabel: string;
@@ -299,6 +300,11 @@ export function getTechnicalIndexStrip(
       return {
         leftLabel: 'SECURITY // REVOKE SESSION',
         rightLabel: 'SAFE_STORAGE'
+      };
+    case 'close_confirm':
+      return {
+        leftLabel: 'WORKSPACE // CLOSE GUARD',
+        rightLabel: 'DOWNLOADS_IN_FLIGHT'
       };
   }
 }

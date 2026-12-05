@@ -5,6 +5,7 @@ import { join } from 'path';
 import { AuthIpcController } from './ipc/auth-ipc';
 import { StorageIpcController } from './ipc/storage-ipc';
 import { DownloadIpcController } from './ipc/download-ipc';
+import { AppIpcController } from './ipc/app-ipc';
 import { GoogleAuthClient } from './core/google-client';
 import { TokenStorage } from './core/token-storage';
 import { DownloadSettingsStorage } from './core/download-settings-storage';
@@ -12,6 +13,7 @@ import { DownloadQueueManager } from './core/download-queue-manager';
 
 let mainWindow: BrowserWindow | null = null;
 let downloadController: DownloadIpcController | null = null;
+let appController: AppIpcController | null = null;
 
 function getAppIcon(): string | undefined {
   const iconName = process.platform === 'win32' ? 'icon.ico' : 'icon.png';
@@ -59,6 +61,7 @@ function createWindow(): void {
   }
 
   downloadController?.setMainWindow(mainWindow);
+  appController?.setMainWindow(mainWindow);
 }
 
 app.whenReady().then(() => {
@@ -86,6 +89,9 @@ app.whenReady().then(() => {
 
   downloadController = new DownloadIpcController(sharedDownloadQueue, sharedDownloadSettings);
   downloadController.register();
+
+  appController = new AppIpcController(sharedDownloadQueue);
+  appController.register();
 
   createWindow();
 

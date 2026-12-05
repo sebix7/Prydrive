@@ -14,6 +14,23 @@ import type {
 } from '../shared/types';
 
 export const api = {
+  app: {
+    onCloseRequested: (callback: () => void): (() => void) => {
+      const listener = (): void => {
+        callback();
+      };
+      ipcRenderer.on(IPC_CHANNELS.APP_CLOSE_REQUESTED, listener);
+      return () => {
+        ipcRenderer.removeListener(IPC_CHANNELS.APP_CLOSE_REQUESTED, listener);
+      };
+    },
+    confirmClose: (): Promise<IpcResult<void>> => {
+      return ipcRenderer.invoke(IPC_CHANNELS.APP_CLOSE_CONFIRM);
+    },
+    cancelClose: (): Promise<IpcResult<void>> => {
+      return ipcRenderer.invoke(IPC_CHANNELS.APP_CLOSE_CANCEL);
+    }
+  },
   auth: {
     initiateLogin: (): Promise<IpcResult<UserProfile>> => {
       return ipcRenderer.invoke(IPC_CHANNELS.AUTH_INITIATE);

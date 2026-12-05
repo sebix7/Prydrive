@@ -99,7 +99,7 @@ export class DownloadQueueManager {
     }
   }
 
-  private hasInFlightTransfers(): boolean {
+  hasInFlightTransfers(): boolean {
     return this.queue.some(
       (item) => item.status === 'downloading' || item.status === 'queued'
     );

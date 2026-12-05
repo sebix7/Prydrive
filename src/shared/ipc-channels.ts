@@ -15,7 +15,10 @@ export const IPC_CHANNELS = {
   DOWNLOAD_SELECT_DIRECTORY: 'download:select-directory',
   DOWNLOAD_PROGRESS_EVENT: 'download:progress-event',
   DOWNLOAD_VERIFY_IN_FLIGHT: 'download:verify-in-flight',
-  DOWNLOAD_REMOTE_DELETED_EVENT: 'download:remote-deleted-event'
+  DOWNLOAD_REMOTE_DELETED_EVENT: 'download:remote-deleted-event',
+  APP_CLOSE_REQUESTED: 'app:close-requested',
+  APP_CLOSE_CONFIRM: 'app:close-confirm',
+  APP_CLOSE_CANCEL: 'app:close-cancel'
 } as const;
 
 export type IpcChannel = typeof IPC_CHANNELS[keyof typeof IPC_CHANNELS];
