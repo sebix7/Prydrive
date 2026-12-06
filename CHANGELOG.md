@@ -2,6 +2,14 @@
 
 All notable changes to this project will be documented in this file. See [commit-and-tag-version](https://github.com/absolute-version/commit-and-tag-version) for commit guidelines.
 
+## [0.11.2](https://github.com/sebix7/Prydrive/compare/v0.11.1...v0.11.2) (2026-12-06)
+
+
+### Documentation
+
+* **readme:** add repository readme with enforced documentation rules ([2a30b6b](https://github.com/sebix7/Prydrive/commit/2a30b6b62dbeb3eef20fbc2ea0cf0ea8b755b745))
+* **readme:** center header and move date to the end ([5f70eba](https://github.com/sebix7/Prydrive/commit/5f70ebaa6b47628d491761f27d17dc6b8e7873d5))
+
 ## [0.11.1](https://github.com/sebix7/Prydrive/compare/v0.11.0...v0.11.1) (2026-12-06)
 
 

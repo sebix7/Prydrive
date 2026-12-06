@@ -1,6 +1,6 @@
 {
   "name": "prydrive",
-  "version": "0.11.1",
+  "version": "0.11.2",
   "description": "Desktop client for Google Drive",
   "main": "./out/main/index.js",
   "author": "Prydrive",
