@@ -2,6 +2,18 @@
 
 All notable changes to this project will be documented in this file. See [commit-and-tag-version](https://github.com/absolute-version/commit-and-tag-version) for commit guidelines.
 
+## [0.11.1](https://github.com/sebix7/Prydrive/compare/v0.11.0...v0.11.1) (2026-12-06)
+
+
+### Features
+
+* **download:** add close-window confirmation for in-flight downloads ([7babd75](https://github.com/sebix7/Prydrive/commit/7babd75dc32b9a3514edc3323b6454133924cd5b))
+* **download:** cancel downloads on disconnect and fix dark hover text ([ad0b5ee](https://github.com/sebix7/Prydrive/commit/ad0b5eeb7096859176ef550d0ee97d7c4fe0eef4))
+* **download:** clarify queued impact in download settings modal ([cc5d650](https://github.com/sebix7/Prydrive/commit/cc5d650a46734d34fafd09b23bc473e763d53ea8))
+* **download:** deduplicate queued items and prevent disk overwrites ([e8e28cd](https://github.com/sebix7/Prydrive/commit/e8e28cd0555e94dba2c1de4e573dbe1822f49131))
+* **download:** monitor in-flight downloads for remote deletion ([1ff72c0](https://github.com/sebix7/Prydrive/commit/1ff72c09ef3b812d0befd14466a9d9c268ba7547))
+* **download:** retarget queued transfers when folder changes ([f010dab](https://github.com/sebix7/Prydrive/commit/f010dab3bc3c7c5124b24a8f9c9a90b9584b9718))
+
 ## [0.11.0](https://github.com/sebix7/Prydrive/compare/v0.10.0...v0.11.0) (2026-11-24)
 
 
