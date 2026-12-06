@@ -658,6 +658,10 @@ describe('Download Action Button & Row Clearance Flow (Spec 012 US-1 / T1 / FR-1
       resolve(__dirname, '../../src/renderer/src/context/DownloadContext.tsx'),
       'utf-8'
     );
+    const settingsModalSource = readFileSync(
+      resolve(__dirname, '../../src/renderer/src/components/settings/DownloadSettingsModal.tsx'),
+      'utf-8'
+    );
 
     it('should expose a queue retargeting routine that only touches queued transfers (FR-18.1, FR-18.2, FR-18.3)', () => {
       expect(queueManagerSource).toContain('retargetQueuedTransfers');
@@ -686,6 +690,17 @@ describe('Download Action Button & Row Clearance Flow (Spec 012 US-1 / T1 / FR-1
       );
       expect(getTranslation('es', 'settings_error_destination')).toBe(
         'No se pudo crear la carpeta seleccionada. La carpeta de descargas no se cambió y las descargas en cola mantienen su ubicación anterior.'
+      );
+    });
+
+    it('should clarify in the settings modal that queued downloads follow the new folder (FR-10.6, EC-37)', () => {
+      expect(settingsModalSource).toContain('settings_queue_hint');
+
+      expect(getTranslation('en', 'settings_queue_hint')).toBe(
+        'Downloads already in the queue will move to this folder. The download in progress finishes in its previous folder.'
+      );
+      expect(getTranslation('es', 'settings_queue_hint')).toBe(
+        'Las descargas que ya están en cola se moverán a esta carpeta. La descarga en curso termina en su carpeta anterior.'
       );
     });
   });

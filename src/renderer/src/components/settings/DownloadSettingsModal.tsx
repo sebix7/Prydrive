@@ -100,6 +100,13 @@ export const DownloadSettingsModal: React.FC<DownloadSettingsModalProps> = ({
             <p className="font-sans text-[11px] text-[#7C8087] dark:text-[#6B7280] leading-relaxed">
               {getTranslation(language, 'settings_download_path_hint')}
             </p>
+
+            <p
+              data-testid="settings-queue-hint"
+              className="font-sans text-[11px] text-[#7C8087] dark:text-[#6B7280] leading-relaxed"
+            >
+              {getTranslation(language, 'settings_queue_hint')}
+            </p>
           </div>
 
           {errorMessage && (

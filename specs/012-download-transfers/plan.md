@@ -25,7 +25,7 @@
     - Tooltips: `download_tooltip`, `menu_settings`.
     - Floating trigger & pill: `transfer_floating_active`, `transfer_queue_count`.
     - Modal & list: `transfers_modal_title`, `transfers_active_tab`, `transfers_completed_tab`, `transfers_empty`, `transfers_cancel`, `transfers_retry`, `transfers_open_folder`, `transfers_clear_completed`.
-    - Settings modal: `settings_modal_title`, `settings_download_path_label`, `settings_browse_button`, `settings_reset_button`, `settings_save_button`, `settings_error_destination`.
+    - Settings modal: `settings_modal_title`, `settings_download_path_label`, `settings_download_path_hint`, `settings_queue_hint`, `settings_browse_button`, `settings_reset_button`, `settings_save_button`, `settings_error_destination`.
     - Export menu: `export_menu_title`, `export_format_pdf`, `export_format_docx`, `export_format_xlsx`, `export_format_pptx`.
     - Remote deletion notifications: `transfer_deleted_remote_single`, `transfer_deleted_remote_multiple`, `transfer_notice_dismiss`.
     - Close-window confirmation (US-12): `close_confirm_title`, `close_confirm_desc`, `close_confirm_cancel`, `close_confirm_accept`.
@@ -109,6 +109,7 @@
   - Sectioned list of active, queued, completed, and failed downloads with individual actions (Cancel, Retry, Open in folder, Clear completed).
 - `src/renderer/src/components/settings/DownloadSettingsModal.tsx`:
   - Centered Swiss Archive modal for viewing and changing default download path via native directory picker.
+  - Renders a secondary bilingual hint (`settings_queue_hint`) below the path hint clarifying that queued downloads move to the new folder while the active download finishes in its previous location (FR-10.6, EC-37).
 - `src/renderer/src/components/shell/CloseConfirmationModal.tsx`:
   - Centered Swiss Archive `alertdialog` for the US-12 close guard (z-index above every existing modal, `WORKSPACE // CLOSE GUARD` strip).
   - Cancel (`close-confirm-cancel-btn`) and accept (`close-confirm-accept-btn`) actions, overlay click cancels, and a capture-phase `Escape` listener that dismisses only this dialog without propagating to the Download Queue Modal (EC-26).
@@ -132,6 +133,7 @@
   - Integration tests verifying button placement, `pr-16` clearance, event propagation prevention, floating trigger state machine, and IPC contracts.
   - Asserts that `.env.example` no longer declares `DEFAULT_DOWNLOAD_DIR`, no `src/` file references it, and the destination remains `download-settings.json` / `app.getPath('downloads')` (FR-10.5, EC-29).
   - Asserts the `DOWNLOAD_SET_SETTINGS` contract retargets queued transfers before persisting, exposes the bilingual destination error, and that the Renderer consumes the updated snapshots (FR-18).
+  - Asserts `DownloadSettingsModal` renders the bilingual `settings_queue_hint` clarification about queued downloads (FR-10.6, EC-37).
 - `tests/integration/app-close-flow.test.ts`:
   - Unit-level integration tests for `AppIpcController` using a mocked `ipcMain` and a fake `BrowserWindow`: idle close passes through, in-flight close is prevented and emits exactly one `APP_CLOSE_REQUESTED`, cancel leaves the queue untouched, confirm runs `cancelAllAndClear()` and closes the window once, and the `allowClose` guard prevents a close loop (FR-17, EC-9, EC-27, EC-28).
   - Source assertions for `CloseConfirmationModal`, `App.tsx` wiring, preload `window.api.app`, IPC channel constants, and the `close_confirm` theme strip.

@@ -478,6 +478,7 @@ describe('Bilingual Localization Dictionary (US-6 / T6 / FR-15)', () => {
       'settings_modal_title',
       'settings_download_path_label',
       'settings_download_path_hint',
+      'settings_queue_hint',
       'settings_browse_button',
       'settings_reset_button',
       'settings_save_button',
@@ -490,8 +491,8 @@ describe('Bilingual Localization Dictionary (US-6 / T6 / FR-15)', () => {
       'export_format_pptx'
     ];
 
-    it('should have all 35 download, transfer, export, and settings keys defined and non-empty in English and Spanish (FR-12)', () => {
-      expect(requiredDownloadKeys).toHaveLength(35);
+    it('should have all 36 download, transfer, export, and settings keys defined and non-empty in English and Spanish (FR-12)', () => {
+      expect(requiredDownloadKeys).toHaveLength(36);
       requiredDownloadKeys.forEach((key) => {
         expect(translations.en[key]).toBeDefined();
         expect(translations.es[key]).toBeDefined();
@@ -633,6 +634,15 @@ describe('Bilingual Localization Dictionary (US-6 / T6 / FR-15)', () => {
       );
       expect(getTranslation('es', 'settings_error_destination')).toBe(
         'No se pudo crear la carpeta seleccionada. La carpeta de descargas no se cambió y las descargas en cola mantienen su ubicación anterior.'
+      );
+    });
+
+    it('should translate the queued-download clarification in the settings modal (US-13, FR-10.6, FR-12)', () => {
+      expect(getTranslation('en', 'settings_queue_hint')).toBe(
+        'Downloads already in the queue will move to this folder. The download in progress finishes in its previous folder.'
+      );
+      expect(getTranslation('es', 'settings_queue_hint')).toBe(
+        'Las descargas que ya están en cola se moverán a esta carpeta. La descarga en curso termina en su carpeta anterior.'
       );
     });
 
