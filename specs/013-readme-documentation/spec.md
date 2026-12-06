@@ -59,6 +59,9 @@ The goal is to add a single English README that:
   history, deletes local session data, or publishes releases.
 - **First screen**: the first 40 lines of the README as rendered by GitHub in a
   1280 × 720 desktop viewport.
+- **Centered header**: the product title and repository icon rendered
+  horizontally centered through GitHub-supported alignment markup; it is
+  presentational only and must never hide or replace the title or image.
 
 ## Functional Requirements
 
@@ -119,8 +122,8 @@ The goal is to add a single English README that:
 ### Document constraints
 
 - **FR-11:** THE SYSTEM SHALL NOT contain application source-code fragments;
-  only prose, terminal command blocks, and the single permitted icon image are
-  allowed.
+  only prose, terminal command blocks, the single permitted icon image, and
+  minimal presentational HTML used to center the title and icon are allowed.
 - **FR-12:** THE SYSTEM SHALL use only the existing repository icon as an image
   and SHALL NOT reference screenshots, animations, or external images.
 - **FR-13:** THE SYSTEM SHALL be written entirely in English.
@@ -138,14 +141,19 @@ The goal is to add a single English README that:
   SYSTEM SHALL describe it exactly as it exists in the current repository
   revision; no feature, integration, or workflow may be presented as available
   before it is implemented.
-- **FR-18:** THE SYSTEM SHALL display a "Last updated" line near the top of the
-  README using an ISO 8601 calendar date in `YYYY-MM-DD` form.
+- **FR-18:** THE SYSTEM SHALL display a "Last updated" line as the final
+  non-empty line of the README using an ISO 8601 calendar date in `YYYY-MM-DD`
+  form.
 - **FR-19:** WHEN any README content changes, THE SYSTEM SHALL update the
   last-updated date to the calendar date of that change in the same edit.
 - **FR-20:** THE SYSTEM SHALL extend the project agent guidelines with an
   instruction requiring the README, including its last-updated date, to be
   updated whenever application behavior, commands, setup steps, or provider
   status changes.
+- **FR-21:** WHEN the README is rendered, THE SYSTEM SHALL horizontally center
+  the "Prydrive" title and the repository icon, using only GitHub-supported
+  Markdown or HTML alignment markup and no scripts, styles, or external
+  resources.
 
 ## Non-Functional Requirements
 
@@ -153,7 +161,9 @@ The goal is to add a single English README that:
   the product summary, the supported provider statement, and a pointer to the
   capability list.
 - **NFR-2:** The document SHALL render correctly as GitHub-flavored Markdown
-  without scripts, HTML widgets, or JavaScript.
+  without scripts, JavaScript, external stylesheets, or embedded widgets;
+  minimal presentational HTML for the centered header required by FR-21 is
+  permitted.
 - **NFR-3:** The document SHALL contain zero credentials, client identifiers,
   secrets, tokens, personal names, email addresses, or local filesystem paths.
   Environment variable names are permitted; environment values are not.
@@ -165,11 +175,12 @@ The goal is to add a single English README that:
 - **NFR-6:** The document SHALL be verified by automated checks that run inside
   the existing test suite, using only the current test runner and no additional
   dependency, and that cover: file existence, required sections, fenced blocks
-  restricted to terminal commands, exactly one image reference, absence of
-  secret patterns and personal data, internal link validity, command-table
-  parity with the manifest, out-of-scope content absence, the required upcoming
-  provider names, a present and non-future ISO 8601 last-updated date, and the
-  line budget.
+  restricted to terminal commands, exactly one image reference, a horizontally
+  centered title and icon, absence of secret patterns and personal data,
+  internal link validity, command-table parity with the manifest, out-of-scope
+  content absence, the required upcoming provider names, a present and
+  non-future ISO 8601 last-updated date placed as the final non-empty line, and
+  the line budget.
 - **NFR-7:** The README SHALL not exceed 250 lines, so it stays scannable and
   does not duplicate the governance documents.
 
@@ -214,6 +225,11 @@ The goal is to add a single English README that:
 - **EC-17:** If an upcoming provider becomes available, the README moves it from
   the upcoming list to the available provider statement in the same change and
   never lists it in both places.
+- **EC-18:** If a viewer ignores the alignment markup, the title and icon must
+  remain legible as plain content; centering never hides, replaces, or
+  duplicates the title or image.
+- **EC-19:** If any content follows the last-updated line, the date is not at the
+  document end and the automated checks fail; trailing blank lines are allowed.
 
 ## Out of Scope
 
@@ -231,6 +247,10 @@ The goal is to add a single English README that:
 - Changes to application behavior, runtime configuration, product dependencies,
   or continuous integration workflows.
 - New dependencies or configuration changes for documentation checks.
+- Custom CSS, inline styles, scripts, or layout changes beyond centering the
+  title and icon.
+- Centering or realigning any other section or element, including the
+  last-updated line.
 - Automatic generation of the last-updated date from git history, file
   timestamps, or continuous integration.
 - Rewriting governance documents beyond adding the README maintenance
@@ -244,8 +264,10 @@ The goal is to add a single English README that:
   reproduced in the current application.
 - Provider wording is limited to Google Drive as available, with OneDrive,
   MEGA, and MediaFire named as upcoming and not available.
-- The README displays a valid non-future ISO 8601 last-updated date near the
-  top, matching the date of the latest content change.
+- The README displays a valid non-future ISO 8601 last-updated date as the final
+  non-empty line, matching the date of the latest content change.
+- The title and the existing icon are horizontally centered on GitHub without
+  additional assets, scripts, or styles.
 - The project agent guidelines contain the README maintenance instruction
   requiring the document and its date to be updated when relevant behavior
   changes.
@@ -419,3 +441,26 @@ The goal is to add a single English README that:
       plus the three upcoming provider names.
     - *Why*: Keeps the no-version/no-metrics intent while making the new
       requirement explicit and verifiable.
+
+19. **Centered Header (Change Request)**:
+    - *Question*: The title and icon should be horizontally centered, but
+      GitHub-flavored Markdown has no native alignment syntax and the spec
+      previously banned HTML.
+    - *Agreement*: Center the title and icon with minimal GitHub-supported
+      alignment markup (an `align="center"` heading and paragraph) and permit
+      only that presentational HTML; scripts, styles, widgets, and JavaScript
+      remain forbidden. Centering is presentational, so the title and icon stay
+      legible if a viewer ignores it.
+    - *Why*: GitHub's sanitizer accepts `align` but strips inline CSS and
+      scripts; this is the only dependency-free way to center existing content
+      without creating a new image asset.
+
+20. **Last-Updated Date at Document End (Change Request)**:
+    - *Question*: The date previously sat near the top; the request moves it to
+      the end of the document.
+    - *Agreement*: Keep the single `Last updated: YYYY-MM-DD` line but make it
+      the final non-empty line; no duplicate date may remain near the top, and
+      FR-19 still requires updating it in the same edit.
+    - *Why*: Leaves the header focused on the title, icon, and summary and treats
+      the date as a trailing document stamp, while preserving one deterministic,
+      checkable value.

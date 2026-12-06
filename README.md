@@ -1,8 +1,6 @@
-# Prydrive
+<h1 align="center">Prydrive</h1>
 
-![Prydrive application icon](resources/icon.png)
-
-Last updated: 2026-12-06
+<p align="center"><img src="resources/icon.png" alt="Prydrive application icon"></p>
 
 ## Overview
 
@@ -80,3 +78,5 @@ pnpm run typecheck
 - [Project constitution](docs/constitution.md)
 - [Specifications](specs/)
 - [Changelog](CHANGELOG.md)
+
+Last updated: 2026-12-06

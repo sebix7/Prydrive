@@ -17,6 +17,8 @@ import {
   evaluateReadme,
   extractLastUpdated,
   validateLastUpdatedDate,
+  validateLastUpdatedPlacement,
+  validateHeaderAlignment,
   validateProviderSection,
   sectionBody,
   type ReadmeContext
@@ -67,9 +69,10 @@ describe('README — US-1 visitor content (T1)', () => {
     expect(markdown.trim().length).toBeGreaterThan(0);
   });
 
-  it('opens with the Prydrive title and keeps product sections before developer sections (NFR-1)', () => {
+  it('opens with a centered Prydrive title and keeps product sections before developer sections (NFR-1, FR-21)', () => {
+    expect(markdown).toMatch(/^<h1 align="center">Prydrive<\/h1>\s*$/m);
+
     const headings = extractHeadings(markdown);
-    expect(headings[0]).toMatchObject({ level: 1, text: 'Prydrive' });
     expect(validateSectionOrder(headings)).toEqual([]);
 
     const slugs = headings.map((heading) => heading.slug);
@@ -124,18 +127,20 @@ describe('README — US-1 visitor content (T1)', () => {
     expect(providers).not.toMatch(/provider (integration )?layer|abstraction/i);
   });
 
-  it('shows a valid last-updated date near the top (FR-18, EC-15)', () => {
+  it('centers the title and icon with the allowed alignment markup (FR-21, EC-18)', () => {
+    expect(validateHeaderAlignment(markdown)).toEqual([]);
+  });
+
+  it('shows a valid last-updated date as the final non-empty line (FR-18, EC-15, EC-19)', () => {
     const lastUpdated = extractLastUpdated(markdown);
     expect(lastUpdated).toMatch(/^\d{4}-\d{2}-\d{2}$/);
 
-    const lines = splitLines(markdown);
-    const dateLine = lines.findIndex((line) => /^Last updated:/i.test(line));
-    const overviewHeading = lines.findIndex((line) => /^##\s+Overview\s*$/i.test(line));
-    expect(dateLine).toBeGreaterThanOrEqual(0);
-    expect(dateLine).toBeLessThan(overviewHeading);
+    const nonEmpty = splitLines(markdown).filter((line) => line.trim().length > 0);
+    expect(nonEmpty[nonEmpty.length - 1]).toMatch(/^Last updated: \d{4}-\d{2}-\d{2}$/);
 
     const today = new Date().toISOString().slice(0, 10);
     expect(validateLastUpdatedDate(markdown, today)).toEqual([]);
+    expect(validateLastUpdatedPlacement(markdown)).toEqual([]);
   });
 
   it('describes only the current architecture without claiming unimplemented layers (FR-5)', () => {
@@ -417,6 +422,38 @@ describe('README rules — negative fixtures (T3)', () => {
       validateLastUpdatedDate('Last updated: 2026-12-07', '2026-12-06').map((v) => v.rule)
     ).toContain('last-updated-future');
     expect(validateLastUpdatedDate('Last updated: 2026-12-06', '2026-12-06')).toEqual([]);
+  });
+
+  it('flags a duplicated or misplaced last-updated line (FR-18, EC-19)', () => {
+    expect(
+      validateLastUpdatedPlacement('Last updated: 2026-12-06\n\n## Documentation\n').map((v) => v.rule)
+    ).toContain('last-updated-placement');
+    expect(
+      validateLastUpdatedPlacement(
+        'Last updated: 2026-12-06\n\n## Documentation\n\nLast updated: 2026-12-06\n'
+      ).map((v) => v.rule)
+    ).toContain('last-updated-count');
+    expect(
+      validateLastUpdatedPlacement('## Documentation\n\nLast updated: 2026-12-06\n\n\n')
+    ).toEqual([]);
+  });
+
+  it('flags an uncentered title or icon (FR-21, EC-18)', () => {
+    expect(
+      validateHeaderAlignment('# Prydrive\n\n![Prydrive application icon](resources/icon.png)').map(
+        (v) => v.rule
+      )
+    ).toContain('header-title-alignment');
+    expect(
+      validateHeaderAlignment(
+        '<h1 align="center">Prydrive</h1>\n\n<p><img src="resources/icon.png" alt="Prydrive application icon"></p>'
+      ).map((v) => v.rule)
+    ).toContain('header-icon-alignment');
+    expect(
+      validateHeaderAlignment(
+        '<h1 align="center">Prydrive</h1>\n\n<p align="center"><img src="resources/icon.png" alt="Prydrive application icon"></p>'
+      )
+    ).toEqual([]);
   });
 
   it('flags missing upcoming provider names (FR-4, EC-17)', () => {

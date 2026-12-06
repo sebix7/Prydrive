@@ -113,7 +113,26 @@ export function extractLinks(markdown: string): MarkdownLink[] {
 }
 
 export function extractImages(markdown: string): MarkdownLink[] {
-  return extractLinksWithPrefix(markdown, '!');
+  const images = extractLinksWithPrefix(markdown, '!');
+  const htmlImage = /<img\b[^>]*>/gi;
+
+  splitLines(markdown).forEach((line, index) => {
+    const matches = line.match(htmlImage);
+    if (!matches) {
+      return;
+    }
+
+    for (const tag of matches) {
+      const src = /\bsrc="([^"]+)"/i.exec(tag);
+      if (!src) {
+        continue;
+      }
+      const alt = /\balt="([^"]*)"/i.exec(tag);
+      images.push({ text: alt ? alt[1] : '', target: src[1], line: index + 1 });
+    }
+  });
+
+  return images;
 }
 
 export function extractFencedBlocks(markdown: string): FenceBlock[] {
@@ -473,6 +492,58 @@ export function validateLastUpdatedDate(markdown: string, today: string): RuleVi
   return [];
 }
 
+export function validateLastUpdatedPlacement(markdown: string): RuleViolation[] {
+  const lines = splitLines(markdown);
+  const datePattern = /^Last updated:\s*\d{4}-\d{2}-\d{2}\s*$/i;
+  const violations: RuleViolation[] = [];
+  const dateLines = lines
+    .map((line, index) => ({ line, index }))
+    .filter(({ line }) => datePattern.test(line));
+
+  if (dateLines.length !== 1) {
+    violations.push({
+      rule: 'last-updated-count',
+      message: `Expected exactly one last-updated line, found ${dateLines.length}`
+    });
+  }
+
+  const nonEmpty = lines.filter((line) => line.trim().length > 0);
+  const finalLine = nonEmpty[nonEmpty.length - 1] ?? '';
+
+  if (!datePattern.test(finalLine)) {
+    violations.push({
+      rule: 'last-updated-placement',
+      message: 'The last-updated line must be the final non-empty line'
+    });
+  }
+
+  return violations;
+}
+
+export function validateHeaderAlignment(markdown: string): RuleViolation[] {
+  const violations: RuleViolation[] = [];
+
+  if (!/^<h1 align="center">Prydrive<\/h1>\s*$/m.test(markdown)) {
+    violations.push({
+      rule: 'header-title-alignment',
+      message: 'The Prydrive title must be a centered h1'
+    });
+  }
+
+  if (
+    !/<p align="center">\s*<img\b[^>]*\bsrc="resources\/icon\.png"[^>]*>\s*<\/p>/i.test(
+      markdown
+    )
+  ) {
+    violations.push({
+      rule: 'header-icon-alignment',
+      message: 'The repository icon must be inside a centered paragraph'
+    });
+  }
+
+  return violations;
+}
+
 export function validateProviderSection(
   markdown: string,
   requiredNames: string[]
@@ -545,6 +616,8 @@ export function evaluateReadme(markdown: string, context: ReadmeContext): RuleVi
   violations.push(...detectSecrets(markdown));
   violations.push(...findForbiddenTerms(markdown, context.forbiddenTerms));
   violations.push(...validateLastUpdatedDate(markdown, context.today));
+  violations.push(...validateLastUpdatedPlacement(markdown));
+  violations.push(...validateHeaderAlignment(markdown));
   violations.push(...validateProviderSection(markdown, context.requiredProviderNames));
 
   const commands = extractTableCommands(markdown);

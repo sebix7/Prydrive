@@ -38,7 +38,7 @@ runs in CI through the existing `pnpm test` step.
 
 | Order | Heading | Anchor | Content bound |
 | :--- | :--- | :--- | :--- |
-| 1 | `# Prydrive` | — | Title, one-line tagline, and the `Last updated: YYYY-MM-DD` line. |
+| 1 | `<h1 align="center">Prydrive</h1>` | — | Centered title plus a centered `<img>` icon; no date line here. |
 | 2 | `## Overview` | `#overview` | 2–4 sentences; names Google Drive; links to `#features`; states Google Drive is the available provider. |
 | 3 | `## Features` | `#features` | Exactly the nine bullets from §3.2, one sentence each. |
 | 4 | `## Supported providers` | `#supported-providers` | Google Drive available; OneDrive, MEGA, and MediaFire named as upcoming and not available; no "provider layer" claim. |
@@ -47,11 +47,13 @@ runs in CI through the existing `pnpm test` step.
 | 7 | `## Google OAuth setup` | `#google-oauth-setup` | Seven conceptual steps, variable names only, never-commit warning, failure note. |
 | 8 | `## Getting started` | `#getting-started` | `bash` blocks for install, dev, build, test, typecheck. |
 | 9 | `## Scripts` | `#scripts` | Table of the seven developer-facing commands from §3.3. |
-| 10 | `## Documentation` | `#documentation` | Links to `AGENTS.md`, `docs/constitution.md`, `specs/`, `CHANGELOG.md`. |
+| 10 | `## Documentation` | `#documentation` | Links to `AGENTS.md`, `docs/constitution.md`, `specs/`, `CHANGELOG.md`; the `Last updated: YYYY-MM-DD` line is the final non-empty line. |
 
-The icon image (`![Prydrive application icon](resources/icon.png)`) appears
-under the title and counts as the single permitted image. No other headings,
-badges, screenshots, license section, or fenced block types are allowed.
+The icon uses `<p align="center"><img src="resources/icon.png" alt="Prydrive application icon"></p>`
+inside the centered header and counts as the single permitted image. Raw HTML is
+limited to the `align="center"` title and icon wrapper; no scripts, styles,
+widgets, or other headings are allowed. No badges, screenshots, license section,
+or fenced block types are allowed.
 
 ### 3.2 Feature bullets (exact set from FR-3)
 
@@ -103,8 +105,12 @@ verification state.
 
 ### 3.5 Last-updated and provider contract
 
-- The line `Last updated: YYYY-MM-DD` appears immediately after the icon, before
-  the Overview heading.
+- The line `Last updated: YYYY-MM-DD` is the final non-empty line of the
+  document, after the Documentation section; trailing blank lines are allowed
+  and no second date line may appear.
+- The title and icon are horizontally centered with `align="center"` markup;
+  this is presentational and must not hide or replace either element (FR-21,
+  EC-18).
 - The date is maintained manually; it is updated in the same edit as any README
   content change (FR-19) and is never derived from git, file timestamps, or CI.
 - The Supported providers section names **OneDrive**, **MEGA**, and
@@ -154,6 +160,8 @@ export function extractTableCommands(markdown: string): string[];
 export function findForbiddenTerms(markdown: string, terms: string[]): RuleViolation[];
 export function extractLastUpdated(markdown: string): string | null;
 export function validateLastUpdatedDate(markdown: string, today: string): RuleViolation[];
+export function validateLastUpdatedPlacement(markdown: string): RuleViolation[];
+export function validateHeaderAlignment(markdown: string): RuleViolation[];
 export function validateProviderSection(markdown: string, requiredNames: string[]): RuleViolation[];
 export function detectSecrets(markdown: string): RuleViolation[];
 export function detectSourceCode(markdown: string, allowedFenceLanguages: string[]): RuleViolation[];
@@ -200,11 +208,17 @@ blocks with info not in allowedFenceLanguages => violation
 
 ### 5.3 Link and image extraction
 ```
-regex = /(!?)\[([^\]]*)\]\(([^)\s]+)(?:\s+"[^"]*")?\)/g
-for each match at line i:
+markdown regex = /(!?)\[([^\]]*)\]\(([^)\s]+)(?:\s+"[^"]*")?\)/g
+html regex = /<img\b[^>]*>/gi
+for each markdown match at line i:
   if prefix == "!" => images += {alt:text, target, line:i}
   else => links += {text, target, line:i}
+for each html match at line i:
+  target = src attribute; alt = alt attribute ("" when absent)
+  images += {text: alt, target, line:i}
 ```
+The README uses one `<img>` for the centered icon; Markdown images remain
+supported so either presentation style is detected exactly once.
 Validation:
 ```
 for link:
@@ -275,7 +289,7 @@ confirmed during review.
 require splitLines(markdown).length <= maxLines (250)
 ```
 
-### 5.10 Last-updated date and provider names
+### 5.10 Last-updated date, placement, header alignment, and provider names
 ```
 extractLastUpdated(markdown):
   match = /^Last updated:\s*(\d{4}-\d{2}-\d{2})\s*$/mi
@@ -290,14 +304,29 @@ validateLastUpdatedDate(markdown, today):
     if date does not round-trip to the same Y/M/D: "last-updated-invalid"
     if value > today (ISO string comparison): "last-updated-future"
 
+validateLastUpdatedPlacement(markdown):
+  lines = splitLines(markdown)
+  matches = line indexes where /^Last updated:\s*\d{4}-\d{2}-\d{2}\s*$/i
+  if matches.length != 1: violation "last-updated-count"
+  lastNonEmpty = last line whose trim() is non-empty
+  if lastNonEmpty does not match the date line: "last-updated-placement"
+
+validateHeaderAlignment(markdown):
+  require /^<h1 align="center">Prydrive<\/h1>$/m: else "header-title-alignment"
+  require /<p align="center">\s*<img\b[^>]*src="resources\/icon\.png"[^>]*>\s*<\/p>/
+    else "header-icon-alignment"
+
 validateProviderSection(markdown, requiredNames):
   body = sectionBody(markdown, "supported-providers")
   for each name: if not /\b<name>\b/i in body: "provider-missing"
   if body does not match /not (yet )?available|upcoming/: "provider-status"
 ```
 
-`evaluateReadme` adds both checks. The date comparison is lexicographic on the
-ISO format and uses the injected `today`, so no clock is read inside rules.
+`evaluateReadme` runs the date validity, placement, header alignment, and
+provider checks. The date comparison is lexicographic on the ISO format and uses
+the injected `today`, so no clock is read inside rules. The centered title is a
+raw `h1`, so heading-based section checks intentionally exclude it; the fixed
+`h2` sections keep their Markdown headings and slugs.
 
 Wording quality (English only, 2–4 sentence summary, one sentence per feature)
 is reviewed manually; no language-detection or sentence-counting check is
@@ -305,14 +334,17 @@ implemented.
 
 ## 6. Interface and Document Design
 
-- **Structure:** one `h1`, ordered `h2` sections, no `h3` nesting; each heading
-  maps to a stable GitHub slug used by internal links.
+- **Structure:** one centered `h1` rendered as raw `align="center"` HTML plus
+  ordered `h2` Markdown sections, no `h3` nesting; each `h2` maps to a stable
+  GitHub slug used by internal links. The centered title is intentionally not an
+  ATX heading, so automatic heading checks ignore it.
 - **Accessibility:** descriptive image alt text; commands in `bash` fences with
   copy-friendly one-command-per-line blocks; table header row present; link
   text names its destination.
-- **Responsive/rendering:** plain GitHub-flavored Markdown; no HTML widgets, no
-  inline styles, no JavaScript; relative asset path resolves in GitHub and in a
-  local preview.
+- **Responsive/rendering:** plain GitHub-flavored Markdown with only the
+  minimal `align="center"` HTML for the header; no scripts, inline styles,
+  widgets, or JavaScript; relative asset path resolves in GitHub and in a local
+  preview; if a viewer ignores `align`, the title and icon stay legible.
 - **Loading/empty states:** not applicable (static document).
 - **Error guidance:** OAuth section states the failure mode when values are
   missing or the client type is wrong, without exposing any value.
@@ -336,8 +368,10 @@ Test groups and cases (TDD order: write these first, then the README):
    - Supported-providers section says Google Drive is available and names
      OneDrive, MEGA, and MediaFire as upcoming and not available (FR-4, EC-5,
      EC-17).
-   - The `Last updated: YYYY-MM-DD` line appears near the top with a valid,
-     non-future date (FR-18, EC-15).
+   - The title and icon are horizontally centered with `align="center"` markup
+     (FR-21, EC-18).
+   - The `Last updated: YYYY-MM-DD` line is the final non-empty line with a
+     valid, non-future date and no duplicate (FR-18, EC-15, EC-19).
    - `AGENTS.md` contains the README maintenance rule (FR-20).
    - Architecture paragraph contains main process, UI process, typed bridge, and
      encrypted token, and does not claim a provider abstraction (FR-5).
@@ -367,8 +401,11 @@ Test groups and cases (TDD order: write these first, then the README):
    - All relative links and `#anchors` resolve; icon exists (FR-15, EC-1).
    - Line count is ≤ 250 (NFR-7, EC-14).
    - Last-updated date is present, correctly formatted, a real calendar date,
-     and not in the future; content/date consistency is checked during review
-     (FR-19, EC-15, EC-16).
+     not in the future, and the final non-empty line with a single occurrence;
+     content/date consistency is checked during review (FR-19, EC-15, EC-16,
+     EC-19).
+   - The title and icon are centered through the allowed markup only; no other
+     element is realigned (FR-21, EC-18).
    - The agent guidelines rule requires README and date updates (FR-20).
    - `evaluateReadme` returns zero violations (NFR-6).
    - English-only wording is verified during review; no automated language check
@@ -379,7 +416,9 @@ Test groups and cases (TDD order: write these first, then the README):
      relative link, missing anchor, email/token/`GOOGLE_CLIENT_ID=` value,
      forbidden term, script mismatch (missing/unknown), 251-line document,
      developer section placed before Overview, missing/invalid/future
-     last-updated date, and missing upcoming provider names.
+     last-updated date, missing/duplicate last-updated line, date not on the
+     final non-empty line, uncentered title or icon, and missing upcoming
+     provider names.
    - Each fixture asserts the specific rule key and line number, proving the
      checks fail for the right reason (zero red tests policy).
 
@@ -395,7 +434,8 @@ is needed (EC-13).
 | US-1, FR-2, NFR-1 | Overview wording (manual) and section order rule | US-1 |
 | US-1, FR-3, FR-17 | Features list, forbidden-term scan | US-1 |
 | US-1, FR-4, EC-5, EC-17 | Supported providers section, upcoming names | US-1 |
-| US-1/3, FR-18, FR-19, EC-15, EC-16 | Last-updated line and date validation | US-1/US-3 |
+| US-1/3, FR-18, FR-19, EC-15, EC-16, EC-19 | Last-updated line, date validation, final-line placement | US-1/US-3 |
+| US-1/3, FR-21, EC-18 | Centered title and icon, fallback legibility | US-1/US-3 |
 | US-3, FR-20 | Agent guideline README maintenance rule | US-3 |
 | US-1, FR-5 | Architecture paragraph | US-1 |
 | US-1, FR-10, FR-15 | Documentation links, link validation | US-1 |
@@ -437,10 +477,12 @@ is needed (EC-13).
    future spec checks; Vitest only executes `*.test.ts`, so it is not treated as
    a suite.
 
-4. **Relative Markdown image instead of an HTML `<img>`.**
-   *Discarded:* HTML tag with width control.
-   *Why:* NFR-2 forbids HTML widgets; Markdown renders on GitHub without extra
-   attributes.
+4. **Centered HTML `<img>` instead of a plain Markdown image.**
+   *Discarded:* the earlier relative Markdown image, which cannot be centered in
+   GitHub-flavored Markdown.
+   *Why:* FR-21 (change request) requires a centered icon; NFR-2 now permits the
+   minimal `align="center"` HTML needed for the title and icon while still
+   forbidding scripts, styles, widgets, and JavaScript.
 
 5. **Scoped checks instead of exhaustive editorial rules.**
    *Discarded:* automated English heuristic, 40-rendered-line assertion, and
@@ -470,6 +512,21 @@ is needed (EC-13).
    line keeps the document dependency-free and checkable, with the AGENTS.md
    rule requiring it to move with each content change.
 
+10. **Centered header with GitHub-supported `align` markup.**
+    *Discarded:* inline CSS, `<div>` wrappers around Markdown, and a generated
+    banner image.
+    *Why:* GitHub strips inline styles and does not parse Markdown inside raw
+    block HTML, and a banner would violate the single-existing-icon rule. Raw
+    `<h1 align="center">` and `<p align="center"><img></p>` are the smallest
+    dependency-free approach that GitHub renders; the title is therefore not an
+    ATX heading, and tests assert the centered markup instead.
+
+11. **Date as the final non-empty line.**
+    *Discarded:* keeping the date near the top.
+    *Why:* the change request moves the date to the document end; the placement
+    rule forbids duplicates and ignores trailing blank lines, while the validity
+    and same-edit update rules stay unchanged.
+
 ## 11. Risks and Mitigations
 
 - **Term scan false positives**: the scan uses a reduced, high-signal term set
@@ -480,7 +537,13 @@ is needed (EC-13).
   count; trimming rule (EC-14) keeps the budget.
 - **Date staleness**: the non-future check cannot prove the date matches the
   last edit, so the AGENTS.md rule and review enforce updating it in the same
-  change (EC-16).
+  change (EC-16); the placement check ensures it stays the final line (EC-19).
+- **Alignment rendering differences**: GitHub accepts `align` but other viewers
+  may ignore it; centering is presentational and the title/icon remain visible
+  as plain content (EC-18).
+- **Raw HTML title not seen by heading tools**: the centered `h1` is excluded
+  from ATX heading checks; a dedicated alignment rule asserts it instead, and
+  `#features` and other `h2` anchors are unaffected.
 - **README drift after future features**: the suite fails whenever a forbidden
   capability term, command mismatch, provider-name mismatch, or broken link is
   introduced.
