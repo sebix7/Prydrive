@@ -25,7 +25,7 @@
     - Tooltips: `download_tooltip`, `menu_settings`.
     - Floating trigger & pill: `transfer_floating_active`, `transfer_queue_count`.
     - Modal & list: `transfers_modal_title`, `transfers_active_tab`, `transfers_completed_tab`, `transfers_empty`, `transfers_cancel`, `transfers_retry`, `transfers_open_folder`, `transfers_clear_completed`.
-    - Settings modal: `settings_modal_title`, `settings_download_path_label`, `settings_browse_button`, `settings_reset_button`, `settings_save_button`.
+    - Settings modal: `settings_modal_title`, `settings_download_path_label`, `settings_browse_button`, `settings_reset_button`, `settings_save_button`, `settings_error_destination`.
     - Export menu: `export_menu_title`, `export_format_pdf`, `export_format_docx`, `export_format_xlsx`, `export_format_pptx`.
     - Remote deletion notifications: `transfer_deleted_remote_single`, `transfer_deleted_remote_multiple`, `transfer_notice_dismiss`.
     - Close-window confirmation (US-12): `close_confirm_title`, `close_confirm_desc`, `close_confirm_cancel`, `close_confirm_accept`.
@@ -43,6 +43,7 @@
   - Exposes `cancelAllAndClear()` to immediately abort any active transfer, remove partial files, cancel all queued entries, and reset the in-memory queue upon account sign-out (FR-15).
   - Manages a zero-idle 5-second background monitoring interval timer that starts automatically when `hasInFlightTransfers` is true and stops when idle or cleared (FR-16, EC-21).
   - Exposes a public `hasInFlightTransfers()` predicate (`downloading` or `queued`) consumed by the window close guard so the confirmation is only shown while work is pending (FR-17).
+  - Exposes `retargetQueuedTransfers(destinationDirectory)` to relocate only entries still in `queued` status when the download folder changes (FR-18): creates the target directory first, re-resolves each filename with `resolveNextAvailableFilename` against existing files plus filenames reserved by other in-flight transfers targeting that directory, preserves `id`/`driveItemId`/`exportMimeType`/FIFO order, leaves `downloading` and finished entries untouched, emits updated snapshots, and performs zero Drive API calls; applying the current directory is a no-op (EC-30..EC-36).
   - Implements `verifyInFlightTransfers()` guarded by a non-overlapping concurrency flag (`isVerifyingInFlight`): queries Google Drive (`drive.files.get({ fileId, fields: 'id, trashed' })`) for unique in-flight `driveItemId` items; if trashed or missing (HTTP 404/403), immediately aborts active streams, unlinks partial files, removes the transfer(s) from the queue, and emits `DOWNLOAD_REMOTE_DELETED_EVENT` (FR-16, EC-22..EC-25).
 - `src/main/operations/download-stream.ts`:
   - Stream pipeline for binary files: pipes `drive.files.get({ fileId, alt: 'media' })` directly to `fs.createWriteStream`.
@@ -50,7 +51,8 @@
   - Stream pipeline for recursive folder zipping: uses `archiver('zip')` piped to `fs.createWriteStream`, recursively traversing directory tree via `drive.files.list` with partial error resilience (logging skipped files to `_descarga_advertencias.txt`).
 - `src/main/ipc/download-ipc.ts`:
   - Exposes typed IPC handlers for starting, cancelling, retrying downloads, opening containing folders via `shell.showItemInFolder`, getting/saving settings, selecting directories via `dialog.showOpenDialog`, and triggering in-flight verification on manual explorer refresh.
-  - Emits real-time progress events to the Renderer window (`win.webContents.send(IPC_CHANNELS.DOWNLOAD_PROGRESS_EVENT, item)`).
+  - `DOWNLOAD_SET_SETTINGS` validates/creates the destination directory and calls `queueManager.retargetQueuedTransfers()` before persisting; on failure it returns a typed `DESTINATION_UNAVAILABLE` error without saving or moving any queued transfer (FR-18.4, EC-35).
+  - Emits real-time progress events to the Renderer window (`win.webContents.send(IPC_CHANNELS.DOWNLOAD_PROGRESS_EVENT, item)`), including the updated `destinationPath` of retargeted queued transfers (FR-18.5).
   - Emits remote deletion events (`win.webContents.send(IPC_CHANNELS.DOWNLOAD_REMOTE_DELETED_EVENT, removedItems)`).
 - `src/main/core/google-client.ts`:
   - Caches and reuses a single in-memory authenticated `OAuth2Client` (`cachedAuthClient`) keyed by `cachedRefreshToken` across `getDriveClient`, `listDirectory`, `fetchStorageQuota`, and `fetchUserProfile` (FR-13).
@@ -88,6 +90,7 @@
 - `src/renderer/src/context/DownloadContext.tsx`:
   - Global React context and provider managing `transfers: DownloadTransferItem[]`, `settings: DownloadSettings`, modal open states, and active `remoteDeletedNotices: RemovedDownloadNotice[]`.
   - Listens to IPC `onProgress` and `onRemoteDeleted` events; on remote deletion, removes items from `transfers`, triggers directory re-fetch via `refreshDirectory()`, and stores notice for display.
+  - Surfaces `DESTINATION_UNAVAILABLE` from `setSettings()` through the existing settings error banner using the bilingual `settings_error_destination` string (FR-18.4, EC-35).
 - `src/renderer/src/components/shell/AppShell.tsx`:
   - Renders a dismissible Swiss Archive notification banner (`transfer_deleted_remote_*`) at the top of the canvas when remote deletion occurs during downloads, featuring a technical `[DISMISS]` button and auto-dismiss after 6 seconds.
 - `src/renderer/src/components/explorer/FileTableRow.tsx`:
@@ -121,11 +124,14 @@
   - Unit tests for pure calculation, filename collision resolution, and workspace export option mappers.
 - `tests/unit/google-client.test.ts`:
   - Unit tests verifying in-memory `OAuth2Client` reuse per `refreshToken`, invalidation on different token or `clearCachedClient()`, and cache reset on `401` / `invalid_grant` errors.
+- `tests/unit/download-stream.test.ts`:
+  - Queue manager tests covering sequential streaming, cancellation, partial cleanup, deduplication, and remote deletion monitoring; extended with `retargetQueuedTransfers` cases: only `queued` entries move, `downloading`/finished entries stay, collision-safe renaming with reserved in-flight names, FIFO/identity preservation, no-op for the same directory, and directory-creation failure returning an error without mutating the queue (FR-18, EC-30..EC-36).
 - `tests/unit/translations.test.ts`:
   - Unit tests verifying 100% dictionary parity across English and Spanish for all download and settings keys.
 - `tests/integration/download-flow.test.ts`:
   - Integration tests verifying button placement, `pr-16` clearance, event propagation prevention, floating trigger state machine, and IPC contracts.
   - Asserts that `.env.example` no longer declares `DEFAULT_DOWNLOAD_DIR`, no `src/` file references it, and the destination remains `download-settings.json` / `app.getPath('downloads')` (FR-10.5, EC-29).
+  - Asserts the `DOWNLOAD_SET_SETTINGS` contract retargets queued transfers before persisting, exposes the bilingual destination error, and that the Renderer consumes the updated snapshots (FR-18).
 - `tests/integration/app-close-flow.test.ts`:
   - Unit-level integration tests for `AppIpcController` using a mocked `ipcMain` and a fake `BrowserWindow`: idle close passes through, in-flight close is prevented and emits exactly one `APP_CLOSE_REQUESTED`, cancel leaves the queue untouched, confirm runs `cancelAllAndClear()` and closes the window once, and the `allowClose` guard prevents a close loop (FR-17, EC-9, EC-27, EC-28).
   - Source assertions for `CloseConfirmationModal`, `App.tsx` wiring, preload `window.api.app`, IPC channel constants, and the `close_confirm` theme strip.
@@ -498,6 +504,8 @@ Row Trailing Action Container:
 | **US-9 (Queue Deduplication & Collision-Safe Re-Enqueuing)** | FR-14, EC-15, EC-16, EC-17 | `download-helpers.ts`, `download-queue-manager.ts` | `tests/unit/download-helpers.test.ts`, `tests/unit/download-stream.test.ts` |
 | **US-10 (Cancel Active & Queued Downloads on Disconnect)** | FR-15, EC-18, EC-19, EC-20 | `download-queue-manager.ts`, `auth-ipc.ts`, `index.ts` | `tests/unit/download-stream.test.ts`, `tests/integration/auth-flow.test.ts` |
 | **US-11 (In-Flight Remote Deletion Monitoring & Notification)** | FR-16, FR-12, EC-21..EC-25 | `download-queue-manager.ts`, `download-ipc.ts`, `DownloadContext.tsx`, `AppShell.tsx` | `tests/unit/download-stream.test.ts`, `tests/integration/download-flow.test.ts` |
+| **US-12 (Close-Window Confirmation with In-Flight Downloads)** | FR-17, FR-12, EC-9, EC-26..EC-28 | `app-ipc.ts`, `index.ts`, `preload/index.ts`, `CloseConfirmationModal.tsx`, `App.tsx` | `tests/integration/app-close-flow.test.ts`, `tests/integration/download-flow.test.ts` |
+| **US-13 (Queued Transfer Retargeting on Folder Change)** | FR-18, EC-30..EC-36 | `download-queue-manager.ts`, `download-ipc.ts`, `DownloadContext.tsx`, `translations.ts` | `tests/unit/download-stream.test.ts`, `tests/integration/download-flow.test.ts` |
 
 ### Story Dependency Flow for `tasks.md`:
 ```mermaid
@@ -513,4 +521,7 @@ flowchart TD
     US2 --> US10["US-10: Cancel Downloads on Disconnect (T10)"]
     US4 --> US11["US-11: Remote Deletion Monitoring & Notification (T11)"]
     US10 --> US11
+    US10 --> US12["US-12: Close-Window Confirmation (T12)"]
+    US6 --> US13["US-13: Queued Transfer Retargeting (T13)"]
+    US7 --> US13
 ```

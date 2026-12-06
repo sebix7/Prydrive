@@ -3,9 +3,11 @@ import type {
   DownloadTransferItem,
   DownloadStartParams,
   DownloadSettings,
+  LanguageCode,
   RemovedDownloadNotice
 } from '../../../shared/types';
 import { upsertTransferItem } from '../../../shared/download-helpers';
+import { getTranslation } from '../../../shared/i18n/translations';
 
 export interface DownloadContextType {
   transfers: DownloadTransferItem[];
@@ -57,13 +59,17 @@ export const DownloadContext = createContext<DownloadContextType>(defaultDownloa
 
 export interface DownloadProviderProps {
   children: React.ReactNode;
+  language?: LanguageCode;
 }
 
 /**
  * Global Download Transfers Context Provider (Spec 012 US-4, US-5 / FR-6, FR-7, EC-7).
  * Subscribes to Main Process IPC progress events and maintains immutable FIFO transfer state.
  */
-export const DownloadProvider: React.FC<DownloadProviderProps> = ({ children }) => {
+export const DownloadProvider: React.FC<DownloadProviderProps> = ({
+  children,
+  language = 'en'
+}) => {
   const [transfers, setTransfers] = useState<DownloadTransferItem[]>([]);
   const [isQueueModalOpen, setIsQueueModalOpen] = useState(false);
   const [settings, setSettings] = useState<DownloadSettings | null>(null);
@@ -202,6 +208,16 @@ export const DownloadProvider: React.FC<DownloadProviderProps> = ({ children }) 
     setSettingsError(null);
   }, []);
 
+  const resolveSettingsErrorMessage = useCallback(
+    (error: { code: string; message: string } | undefined, fallback: string): string => {
+      if (error?.code === 'DESTINATION_UNAVAILABLE') {
+        return getTranslation(language, 'settings_error_destination');
+      }
+      return error?.message || fallback;
+    },
+    [language]
+  );
+
   const browseDownloadDirectory = useCallback(async (): Promise<void> => {
     if (!window.api?.download?.selectDownloadDirectory || !window.api?.download?.setSettings) {
       return;
@@ -219,14 +235,16 @@ export const DownloadProvider: React.FC<DownloadProviderProps> = ({ children }) 
         defaultDownloadPath: pickResult.data
       });
       if (!saveResult.success) {
-        setSettingsError(saveResult.error?.message || 'Failed to save download settings');
+        setSettingsError(
+          resolveSettingsErrorMessage(saveResult.error, 'Failed to save download settings')
+        );
         return;
       }
       await refreshSettings();
     } catch (err) {
       setSettingsError((err as Error).message || 'Failed to update download folder');
     }
-  }, [refreshSettings]);
+  }, [refreshSettings, resolveSettingsErrorMessage]);
 
   const resetDownloadDirectory = useCallback(async (): Promise<void> => {
     if (!window.api?.download?.setSettings) {
@@ -237,14 +255,16 @@ export const DownloadProvider: React.FC<DownloadProviderProps> = ({ children }) 
         defaultDownloadPath: settings?.systemDefaultDownloadPath || ''
       });
       if (!saveResult.success) {
-        setSettingsError(saveResult.error?.message || 'Failed to reset download folder');
+        setSettingsError(
+          resolveSettingsErrorMessage(saveResult.error, 'Failed to reset download folder')
+        );
         return;
       }
       await refreshSettings();
     } catch (err) {
       setSettingsError((err as Error).message || 'Failed to reset download folder');
     }
-  }, [refreshSettings, settings?.systemDefaultDownloadPath]);
+  }, [refreshSettings, resolveSettingsErrorMessage, settings?.systemDefaultDownloadPath]);
 
   return (
     <DownloadContext.Provider

@@ -156,7 +156,23 @@ export class DownloadIpcController {
       IPC_CHANNELS.DOWNLOAD_SET_SETTINGS,
       async (_event, settings: DownloadSettings): Promise<IpcResult<void>> => {
         try {
-          this.settingsStorage.saveSettings(settings);
+          const defaults = this.settingsStorage.getDefaultSettings();
+          const requestedPath = settings?.defaultDownloadPath?.trim() || '';
+          const targetPath = requestedPath || defaults.defaultDownloadPath;
+
+          // Validate/create the destination and move waiting transfers before persisting (FR-18).
+          const retargetResult = this.queueManager.retargetQueuedTransfers(targetPath);
+          if (!retargetResult.success) {
+            return {
+              success: false,
+              error: retargetResult.error ?? {
+                code: 'DESTINATION_UNAVAILABLE',
+                message: 'The destination directory is not available.'
+              }
+            };
+          }
+
+          this.settingsStorage.saveSettings({ defaultDownloadPath: targetPath });
           return { success: true };
         } catch (err) {
           return {

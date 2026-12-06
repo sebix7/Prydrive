@@ -23,6 +23,7 @@ This specification defines a comprehensive **Download Transfers Manager** for Pr
 - **US-10 (Cancel Active & Queued Downloads on Disconnect):** As an authenticated user disconnecting my Google account, I want any in-flight download stream to be immediately aborted with partial files cleaned up and all pending queued transfers cancelled and cleared so that no background transfers continue or leak across account sessions.
 - **US-11 (Remote Deletion Detection, In-Flight Monitoring & Auto-Refresh):** As an authenticated user downloading files or folders, I want Prydrive to monitor in-flight transfers automatically while downloads are running (and on manual Refresh) so that if an item is trashed or deleted on Google Drive, its download is immediately aborted and removed (cleaning up partial files), a clear bilingual notification is shown, and the explorer refreshes automatically.
 - **US-12 (Close-Window Confirmation with In-Flight Downloads):** As an authenticated user with downloads in progress, I want Prydrive to warn me before closing the window so that an accidental close does not silently interrupt transfers, while still letting me explicitly confirm and cancel everything before exiting.
+- **US-13 (Queued Transfer Retargeting on Folder Change):** As an authenticated user changing my default download directory while multiple downloads are queued, I want transfers still waiting in the queue to follow the new folder so that they land in my newly chosen location without restarting the app or re-adding them.
 
 ## Definitions
 - **Download Action Button:** A `26px × 26px` square button with visible 1px structural border and download icon (`Download`) positioned at the trailing end of every real file and folder row immediately preceding the details button.
@@ -93,6 +94,14 @@ This specification defines a comprehensive **Download Transfers Manager** for Pr
   4. WHILE the confirmation dialog is open, THE SYSTEM SHALL suppress additional close requests so a second confirmation dialog is never stacked.
   5. IF no transfers are in flight (idle queue, or only `completed` / `failed` / `cancelled` entries), THEN THE SYSTEM SHALL close the window immediately without prompting.
   6. WHEN the window is closed after the user accepts, THE SYSTEM SHALL NOT re-trigger the confirmation for the same close request (no close loop).
+- **FR-18:** WHEN the default download directory is changed through the Settings dialog (Browse selection or Restore Default) while one or more transfers are in `queued` status, THE SYSTEM SHALL retarget only those `queued` transfers to the new directory, preserving their queue order, identity, and status:
+  1. The currently `downloading` transfer SHALL keep its original destination path and finish there; it SHALL NOT be paused, cancelled, restarted, or moved.
+  2. Transfers already `completed`, `failed`, or `cancelled` SHALL NOT be modified, moved, or re-pointed to the new directory.
+  3. For each retargeted transfer, THE SYSTEM SHALL re-resolve a collision-safe filename in the new directory using the same rules as enqueue (existing disk files plus filenames reserved by other in-flight transfers targeting that directory), so no existing local file is overwritten.
+  4. THE SYSTEM SHALL ensure the new directory exists before retargeting; IF it cannot be created, THEN THE SYSTEM SHALL reject the settings change with a bilingual error, keep the previous setting persisted, and leave every queued transfer on its prior destination.
+  5. WHEN retargeting completes, THE SYSTEM SHALL emit updated transfer snapshots so the Renderer reflects the new destination path, and subsequent queue processing SHALL start each retargeted transfer in the new directory.
+  6. Retargeting SHALL execute entirely in the Main Process as an in-memory operation with zero Google Drive API requests.
+  7. IF the selected directory matches the current destination, THEN THE SYSTEM SHALL treat the change as a no-op for all transfers.
 
 ## Non-Functional Requirements
 - **NFR-1 (Archival Visual Alignment):** All newly introduced controls (row download button, floating trigger, expanded hover pill, export menu, queue modal, and settings modal) must strictly adhere to Swiss Archive design tokens (`1px` structural borders, `4px` button radius, `6px` modal/trigger card radius, `#C9C6BD`/`#2C323D` borders, `#FFFFFF`/`#181C23` surfaces, and monospace data typography).
@@ -129,6 +138,13 @@ This specification defines a comprehensive **Download Transfers Manager** for Pr
 - **EC-27:** The active download finishes (or the queue becomes empty) while the close confirmation is open $\rightarrow$ The dialog remains visible; cancelling the close shows the updated idle workspace with no cancellation side effects, and accepting the close performs a safe no-op cancellation and closes the window.
 - **EC-28:** Repeated clicks on the window close control while the confirmation is open $\rightarrow$ Only the first close request opens the dialog; further attempts are ignored until the user cancels or accepts, preventing stacked dialogs.
 - **EC-29:** A `DEFAULT_DOWNLOAD_DIR` entry is present in the local `.env` file $\rightarrow$ It is ignored completely; the value saved in `download-settings.json` (or the OS `Downloads` folder when no setting exists) remains the only destination, and the placeholder is absent from `.env` and `.env.example`.
+- **EC-30:** User changes the download folder at the exact moment the active transfer finishes and the next queued item starts $\rightarrow$ Only entries still in `queued` status at that instant are retargeted; an item that already transitioned to `downloading` keeps the destination path it started with, so no stream ever changes path mid-write.
+- **EC-31:** A queued transfer's filename already exists in the newly selected folder $\rightarrow$ The system appends an incremental counter (e.g., `archivo (1).txt`) instead of overwriting the existing local file.
+- **EC-32:** Multiple queued transfers share the same base filename and all are retargeted to the same new folder $\rightarrow$ Each receives a distinct incremental filename while preserving FIFO queue order and transfer identity.
+- **EC-33:** Active download continues in the previous folder while queued transfers are retargeted to the new folder $\rightarrow$ The active transfer finishes in the old location, the next queued transfer starts in the new location, and no file is moved or duplicated on disk.
+- **EC-34:** User changes the download folder several times while transfers remain queued $\rightarrow$ Each change retargets the still-queued entries to the latest destination; the active transfer stays wherever it started.
+- **EC-35:** The newly selected folder cannot be created (removed removable drive or permission denied) $\rightarrow$ The settings change is rejected with a bilingual error, the previous destination stays persisted, queued transfers keep their prior paths, and the active stream is unaffected.
+- **EC-36:** User changes the download folder while the queue is empty or only contains `completed` / `failed` / `cancelled` transfers $\rightarrow$ No transfer is retargeted and the new destination applies only to future downloads.
 
 ## Out of Scope
 - File upload transfers (deferred to a subsequent dedicated specification).
@@ -143,6 +159,10 @@ This specification defines a comprehensive **Download Transfers Manager** for Pr
 - Intercepting operating-system-level forced termination or crashes (Task Manager, `kill -9`, power loss, renderer crash), where no confirmation dialog can be shown.
 - Application-level quit shortcuts on macOS (e.g. `Cmd+Q`) are not intercepted separately; the confirmation applies to closing the application window.
 - Configuring the default download directory through environment variables (e.g. `DEFAULT_DOWNLOAD_DIR`); the destination is defined exclusively by the in-app Settings modal and persisted in `download-settings.json`.
+- Moving already `completed` downloads to the newly selected folder; retargeting applies only to transfers still in `queued` status.
+- Relocating or restarting the active `downloading` transfer when the folder changes; it always finishes in the folder where its stream started.
+- Per-transfer destination selection or a prompt asking whether to move queued items; the retargeting is automatic and applies to all queued transfers.
+- Continuously monitoring the selected folder after the change to detect later removal or permission loss (failures surface at stream time per EC-11).
 
 ## Completion Criteria
 - Each real file and folder row displays a `26px × 26px` Download Action Button with 1px structural borders and localized tooltip.
@@ -157,6 +177,7 @@ This specification defines a comprehensive **Download Transfers Manager** for Pr
 - Opening the queue modal freezes the 4-second completion auto-hide grace period.
 - Top menu bar features a settings button opening `DownloadSettingsModal` to view and change default download directory via native directory picker.
 - The default download directory is resolved only from persisted settings or the OS `Downloads` folder; no environment variable (including `DEFAULT_DOWNLOAD_DIR`) controls it.
+- Changing the default download directory retargets every transfer still in `queued` status to the new folder with collision-safe filenames, while the active transfer finishes in its original folder and finished transfers stay untouched.
 - Virtual parent row (`"..."`) has no download button.
 - Authenticated Google Drive API operations reuse a shared in-memory `OAuth2Client` per active `refreshToken` and invalidate it cleanly on disconnect or token change.
 - Duplicate download requests for items already in `queued` status are omitted, while items currently in `downloading` status can be re-enqueued at most once with a collision-safe non-overwriting filename.
@@ -246,3 +267,8 @@ This specification defines a comprehensive **Download Transfers Manager** for Pr
     - *Question / Need*: `.env.example` (and the local `.env`) declared a `DEFAULT_DOWNLOAD_DIR` entry, but no Main Process, preload, renderer, or storage code ever read it. The placeholder suggested an env-based configuration path that does not exist and could mislead operators into expecting `.env` changes to move downloads.
     - *Agreement*: Remove `DEFAULT_DOWNLOAD_DIR` from `.env` and `.env.example`, keep the variable out of `src/`, and state explicitly that the default download directory is resolved exclusively from `download-settings.json` or `app.getPath('downloads')`. The Settings modal, native directory picker, Reset action, and IPC settings flow remain unchanged. No runtime behavior changes.
     - *Why*: Eliminates a misleading configuration knob, keeps a single source of truth for the download destination, and prevents future code from silently reintroducing an undocumented env override.
+- **2026-12-05 (Requirement Change — `/sdd-change`):**
+  - **Decision 18 (Retarget Queued Downloads When the Download Folder Changes):**
+    - *Question / Need*: Changing the default download directory only affected transfers enqueued afterwards. Downloads already waiting in the queue kept the path captured at enqueue time and still landed in the previous folder, forcing users to cancel and re-add them after choosing a new destination.
+    - *Agreement*: On every successful settings change (Browse selection or Restore Default) while transfers are waiting, retarget only the entries still in `queued` status to the new directory, re-resolving collision-safe filenames (existing files plus filenames reserved by other in-flight transfers) and preserving FIFO order and transfer identity. The active `downloading` transfer keeps writing to its original path and finishes there; `completed`, `failed`, and `cancelled` entries are never moved. If the new directory cannot be created, the change is rejected with a bilingual error, the previous setting stays persisted, and queued transfers keep their paths. Retargeting is in-memory with zero Drive API calls, and applying the same directory is a no-op.
+    - *Why*: Matches user intent when switching storage locations mid-queue without interrupting the stream already in progress, without moving files already on disk, and without adding API quota cost or losing collision safety.

@@ -937,3 +937,307 @@ describe('Folder Archive Streaming Progress & Resilience (Spec 012 US-2 / FR-4, 
     });
   });
 });
+
+describe('Queued Transfer Retargeting on Folder Change (Spec 012 US-13 / T13 / FR-18, EC-30..EC-36)', () => {
+  interface RetargetHarness {
+    manager: DownloadQueueManager;
+    releaseActive: () => void;
+    activeStarted: Promise<void>;
+    activeItem: DownloadTransferItem;
+    getCallCount: () => number;
+  }
+
+  async function createHarness(
+    activeDirectory: string,
+    activeName: string
+  ): Promise<RetargetHarness> {
+    let releaseActive!: () => void;
+    const activeGate = new Promise<void>((resolve) => {
+      releaseActive = resolve;
+    });
+    let markStarted!: () => void;
+    const activeStarted = new Promise<void>((resolve) => {
+      markStarted = resolve;
+    });
+    let calls = 0;
+
+    const mockDrive = {
+      files: {
+        get: async ({ fileId }: { fileId: string }) => {
+          calls++;
+          if (calls === 1) {
+            markStarted();
+            await activeGate;
+          }
+          return {
+            data: Readable.from([Buffer.from(`content-${fileId}-${calls}`)])
+          };
+        }
+      }
+    } as unknown as drive_v3.Drive;
+
+    const fakeSettings = {
+      getSettings: () => ({ defaultDownloadPath: activeDirectory })
+    };
+    const fakeTokenStorage = {
+      loadSession: async () => ({ refreshToken: 'mock-rt', email: 'a@b.com', savedAt: Date.now() })
+    };
+    const fakeGoogleClient = {
+      getDriveClient: () => mockDrive
+    };
+
+    const manager = new DownloadQueueManager(
+      fakeSettings as never,
+      fakeTokenStorage as never,
+      fakeGoogleClient as never
+    );
+
+    const activeItem = manager.enqueue({
+      driveItemId: 'active-file',
+      name: activeName,
+      isDirectory: false,
+      iconType: 'file',
+      totalBytes: 20
+    });
+    await activeStarted;
+
+    return {
+      manager,
+      releaseActive,
+      activeStarted,
+      activeItem,
+      getCallCount: () => calls
+    };
+  }
+
+  async function waitForAllFinished(manager: DownloadQueueManager): Promise<void> {
+    await new Promise<void>((resolve, reject) => {
+      const timeout = setTimeout(() => reject(new Error('Downloads did not finish')), 5000);
+      const unsubscribe = manager.onProgress(() => {
+        const queue = manager.getQueue();
+        if (
+          queue.length > 0 &&
+          queue.every((item) => item.status === 'completed' || item.status === 'failed')
+        ) {
+          clearTimeout(timeout);
+          unsubscribe();
+          resolve();
+        }
+      });
+    });
+  }
+
+  it('should move only queued transfers, keep the active stream in place, follow repeated changes, and make zero Drive calls (FR-18.1, FR-18.2, FR-18.5, FR-18.6, EC-30, EC-33, EC-34)', async () => {
+    const dirA = fs.mkdtempSync(path.join(os.tmpdir(), 'prydrive-retarget-a-'));
+    const dirB = fs.mkdtempSync(path.join(os.tmpdir(), 'prydrive-retarget-b-'));
+    const dirC = fs.mkdtempSync(path.join(os.tmpdir(), 'prydrive-retarget-c-'));
+
+    const harness = await createHarness(dirA, 'active.bin');
+    const { manager } = harness;
+
+    try {
+      const notes = manager.enqueue({
+        driveItemId: 'file-notes',
+        name: 'notes.txt',
+        isDirectory: false,
+        iconType: 'file',
+        totalBytes: 10
+      });
+      const photo = manager.enqueue({
+        driveItemId: 'file-photo',
+        name: 'photo.jpg',
+        isDirectory: false,
+        iconType: 'image',
+        totalBytes: 10
+      });
+      expect(notes.status).toBe('queued');
+      expect(photo.status).toBe('queued');
+
+      const emitted: DownloadTransferItem[] = [];
+      manager.onProgress((item) => emitted.push(item));
+
+      const callsBefore = harness.getCallCount();
+      const firstRetarget = manager.retargetQueuedTransfers(dirB);
+
+      expect(firstRetarget.success).toBe(true);
+      expect(firstRetarget.data).toHaveLength(2);
+      expect(harness.getCallCount()).toBe(callsBefore);
+
+      const activeAfter = manager.getQueue().find((item) => item.id === harness.activeItem.id)!;
+      expect(activeAfter.status).toBe('downloading');
+      expect(path.resolve(path.dirname(activeAfter.destinationPath))).toBe(path.resolve(dirA));
+
+      const notesAfter = manager.getQueue().find((item) => item.id === notes.id)!;
+      expect(notesAfter.status).toBe('queued');
+      expect(path.resolve(path.dirname(notesAfter.destinationPath))).toBe(path.resolve(dirB));
+      expect(emitted.some((item) => item.id === notes.id && item.destinationPath === notesAfter.destinationPath)).toBe(true);
+
+      const secondRetarget = manager.retargetQueuedTransfers(dirC);
+      expect(secondRetarget.success).toBe(true);
+      expect(
+        path.resolve(path.dirname(manager.getQueue().find((item) => item.id === notes.id)!.destinationPath))
+      ).toBe(path.resolve(dirC));
+      expect(
+        path.resolve(path.dirname(manager.getQueue().find((item) => item.id === photo.id)!.destinationPath))
+      ).toBe(path.resolve(dirC));
+      expect(manager.getQueue().find((item) => item.id === harness.activeItem.id)!.destinationPath).toBe(
+        activeAfter.destinationPath
+      );
+
+      harness.releaseActive();
+      await waitForAllFinished(manager);
+
+      expect(fs.existsSync(path.join(dirA, 'active.bin'))).toBe(true);
+      expect(fs.existsSync(path.join(dirC, 'notes.txt'))).toBe(true);
+      expect(fs.existsSync(path.join(dirC, 'photo.jpg'))).toBe(true);
+
+      // Finished transfers are never moved by a later folder change (FR-18.2, EC-36).
+      const finishedPaths = manager.getQueue().map((item) => item.destinationPath);
+      const finishedRetarget = manager.retargetQueuedTransfers(dirB);
+      expect(finishedRetarget.success).toBe(true);
+      expect(finishedRetarget.data).toHaveLength(0);
+      expect(manager.getQueue().map((item) => item.destinationPath)).toEqual(finishedPaths);
+    } finally {
+      harness.releaseActive();
+      manager.cancelAllAndClear();
+      for (const dir of [dirA, dirB, dirC]) {
+        try {
+          fs.rmSync(dir, { recursive: true, force: true });
+        } catch {
+          // Ignore cleanup errors
+        }
+      }
+    }
+  });
+
+  it('should resolve collision-safe filenames against existing files and other retargeted transfers (FR-18.3, EC-31, EC-32)', async () => {
+    const dirA = fs.mkdtempSync(path.join(os.tmpdir(), 'prydrive-retarget-coll-a-'));
+    const dirB = fs.mkdtempSync(path.join(os.tmpdir(), 'prydrive-retarget-coll-b-'));
+    fs.writeFileSync(path.join(dirB, 'report.pdf'), 'existing');
+    fs.writeFileSync(path.join(dirB, 'notes.txt'), 'existing');
+
+    const harness = await createHarness(dirA, 'active.bin');
+    const { manager } = harness;
+
+    try {
+      const report = manager.enqueue({
+        driveItemId: 'file-report',
+        name: 'report.pdf',
+        isDirectory: false,
+        iconType: 'pdf',
+        totalBytes: 10
+      });
+      const notesFirst = manager.enqueue({
+        driveItemId: 'file-notes-1',
+        name: 'notes.txt',
+        isDirectory: false,
+        iconType: 'file',
+        totalBytes: 10
+      });
+      const notesSecond = manager.enqueue({
+        driveItemId: 'file-notes-2',
+        name: 'notes.txt',
+        isDirectory: false,
+        iconType: 'file',
+        totalBytes: 10
+      });
+
+      const result = manager.retargetQueuedTransfers(dirB);
+      expect(result.success).toBe(true);
+
+      const queue = manager.getQueue();
+      expect(queue.find((item) => item.id === report.id)!.name).toBe('report (1).pdf');
+      expect(queue.find((item) => item.id === notesFirst.id)!.name).toBe('notes (1).txt');
+      expect(queue.find((item) => item.id === notesSecond.id)!.name).toBe('notes (2).txt');
+
+      // FIFO order and identity are preserved.
+      const queuedIds = queue.filter((item) => item.status === 'queued').map((item) => item.id);
+      expect(queuedIds).toEqual([report.id, notesFirst.id, notesSecond.id]);
+    } finally {
+      harness.releaseActive();
+      manager.cancelAllAndClear();
+      for (const dir of [dirA, dirB]) {
+        try {
+          fs.rmSync(dir, { recursive: true, force: true });
+        } catch {
+          // Ignore cleanup errors
+        }
+      }
+    }
+  });
+
+  it('should reject an unavailable destination without mutating the queue (FR-18.4, EC-35)', async () => {
+    const dirA = fs.mkdtempSync(path.join(os.tmpdir(), 'prydrive-retarget-fail-a-'));
+    const blockerDir = fs.mkdtempSync(path.join(os.tmpdir(), 'prydrive-retarget-blocker-'));
+    const blockerFile = path.join(blockerDir, 'not-a-directory');
+    fs.writeFileSync(blockerFile, 'x');
+
+    const harness = await createHarness(dirA, 'active.bin');
+    const { manager } = harness;
+
+    try {
+      const queued = manager.enqueue({
+        driveItemId: 'file-queued',
+        name: 'queued.txt',
+        isDirectory: false,
+        iconType: 'file',
+        totalBytes: 10
+      });
+      const originalPath = queued.destinationPath;
+
+      const result = manager.retargetQueuedTransfers(path.join(blockerFile, 'nested'));
+
+      expect(result.success).toBe(false);
+      expect(result.error?.code).toBe('DESTINATION_UNAVAILABLE');
+      expect(manager.getQueue().find((item) => item.id === queued.id)!.destinationPath).toBe(
+        originalPath
+      );
+    } finally {
+      harness.releaseActive();
+      manager.cancelAllAndClear();
+      try {
+        fs.rmSync(dirA, { recursive: true, force: true });
+        fs.rmSync(blockerDir, { recursive: true, force: true });
+      } catch {
+        // Ignore cleanup errors
+      }
+    }
+  });
+
+  it('should treat the current directory as a no-op and emit no retarget snapshots (FR-18.7, EC-36)', async () => {
+    const dirA = fs.mkdtempSync(path.join(os.tmpdir(), 'prydrive-retarget-noop-'));
+
+    const harness = await createHarness(dirA, 'active.bin');
+    const { manager } = harness;
+
+    try {
+      const queued = manager.enqueue({
+        driveItemId: 'file-queued',
+        name: 'queued.txt',
+        isDirectory: false,
+        iconType: 'file',
+        totalBytes: 10
+      });
+      const originalPath = queued.destinationPath;
+      const emitted: DownloadTransferItem[] = [];
+      manager.onProgress((item) => emitted.push(item));
+
+      const result = manager.retargetQueuedTransfers(dirA);
+
+      expect(result.success).toBe(true);
+      expect(result.data).toHaveLength(0);
+      expect(emitted).toHaveLength(0);
+      expect(manager.getQueue().find((item) => item.id === queued.id)!.destinationPath).toBe(
+        originalPath
+      );
+    } finally {
+      harness.releaseActive();
+      manager.cancelAllAndClear();
+      try {
+        fs.rmSync(dirA, { recursive: true, force: true });
+      } catch {
+        // Ignore cleanup errors
+      }
+    }
+  });
+});

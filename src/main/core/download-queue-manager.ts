@@ -3,6 +3,7 @@ import * as path from 'path';
 import type {
   DownloadTransferItem,
   DownloadStartParams,
+  IpcResult,
   RemovedDownloadNotice
 } from '../../shared/types';
 import {
@@ -201,6 +202,110 @@ export class DownloadQueueManager {
     void this.processQueue();
 
     return item;
+  }
+
+  /**
+   * Resolves a retargeted filename, reusing the original base counter when the current
+   * name is an incremented copy (e.g. `notes (1).txt` -> `notes (2).txt`) (EC-31, EC-32).
+   */
+  private resolveRetargetFilename(existingFilenames: string[], desiredFilename: string): string {
+    if (!existingFilenames.includes(desiredFilename)) {
+      return desiredFilename;
+    }
+
+    const numbered = desiredFilename.match(/^(.*) \(\d+\)(\.[^.]*)?$/);
+    if (numbered) {
+      const rootName = `${numbered[1]}${numbered[2] ?? ''}`;
+      if (existingFilenames.includes(rootName)) {
+        return resolveNextAvailableFilename(existingFilenames, rootName);
+      }
+    }
+
+    return resolveNextAvailableFilename(existingFilenames, desiredFilename);
+  }
+
+  /**
+   * Retargets only transfers still waiting in the queue to a new directory (FR-18, EC-30..EC-36).
+   * The active stream and finished transfers are never touched. Filenames are re-resolved
+   * against existing files plus names reserved by other in-flight transfers in the target folder.
+   */
+  retargetQueuedTransfers(destinationDirectory: string): IpcResult<DownloadTransferItem[]> {
+    const requestedDirectory = (destinationDirectory || '').trim();
+    const fallbackDirectory = this.settingsStorage.getSettings().defaultDownloadPath;
+    const targetDirectory = requestedDirectory || fallbackDirectory;
+
+    if (!targetDirectory) {
+      return {
+        success: false,
+        error: {
+          code: 'DESTINATION_UNAVAILABLE',
+          message: 'The destination directory is not available.'
+        }
+      };
+    }
+
+    try {
+      if (!fs.existsSync(targetDirectory)) {
+        fs.mkdirSync(targetDirectory, { recursive: true });
+      }
+    } catch (err) {
+      return {
+        success: false,
+        error: {
+          code: 'DESTINATION_UNAVAILABLE',
+          message:
+            (err as Error).message || 'The destination directory could not be created.'
+        }
+      };
+    }
+
+    let existingFiles: string[] = [];
+    try {
+      existingFiles = fs.readdirSync(targetDirectory);
+    } catch {
+      existingFiles = [];
+    }
+
+    const normalizedTarget = path.resolve(targetDirectory);
+    const updated: DownloadTransferItem[] = [];
+
+    for (const item of this.queue) {
+      if (item.status !== 'queued') {
+        continue;
+      }
+      if (path.resolve(path.dirname(item.destinationPath)) === normalizedTarget) {
+        continue;
+      }
+
+      // Names already reserved by other in-flight transfers heading to the target folder.
+      const reservedNames = this.queue
+        .filter(
+          (entry) =>
+            entry !== item &&
+            (entry.status === 'downloading' || entry.status === 'queued') &&
+            path.resolve(path.dirname(entry.destinationPath)) === normalizedTarget
+        )
+        .map((entry) => path.basename(entry.destinationPath));
+
+      const desiredFilename = path.basename(item.destinationPath) || item.name;
+      const finalFilename = this.resolveRetargetFilename(
+        [...existingFiles, ...reservedNames],
+        desiredFilename
+      );
+
+      item.name = finalFilename;
+      item.destinationPath = path.join(targetDirectory, finalFilename);
+      updated.push(item);
+    }
+
+    for (const item of updated) {
+      this.emitProgress(item);
+    }
+
+    return {
+      success: true,
+      data: updated.map((item) => ({ ...item }))
+    };
   }
 
   async processQueue(): Promise<void> {

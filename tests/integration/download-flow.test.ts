@@ -644,4 +644,49 @@ describe('Download Action Button & Row Clearance Flow (Spec 012 US-1 / T1 / FR-1
       expect(queueManagerSource).toContain('controller.signal.aborted ||');
     });
   });
+
+  describe('Queued Transfer Retargeting on Folder Change (Spec 012 US-13 / T13 / FR-18, EC-30..EC-36)', () => {
+    const queueManagerSource = readFileSync(
+      resolve(__dirname, '../../src/main/core/download-queue-manager.ts'),
+      'utf-8'
+    );
+    const downloadIpcSource = readFileSync(
+      resolve(__dirname, '../../src/main/ipc/download-ipc.ts'),
+      'utf-8'
+    );
+    const downloadContextSource = readFileSync(
+      resolve(__dirname, '../../src/renderer/src/context/DownloadContext.tsx'),
+      'utf-8'
+    );
+
+    it('should expose a queue retargeting routine that only touches queued transfers (FR-18.1, FR-18.2, FR-18.3)', () => {
+      expect(queueManagerSource).toContain('retargetQueuedTransfers');
+      expect(queueManagerSource).toContain("item.status === 'queued'");
+      expect(queueManagerSource).toContain('resolveNextAvailableFilename');
+      expect(queueManagerSource).toContain('DESTINATION_UNAVAILABLE');
+    });
+
+    it('should validate and retarget before persisting the new download folder (FR-18.4, EC-35)', () => {
+      expect(downloadIpcSource).toContain('retargetQueuedTransfers');
+      expect(downloadIpcSource).toContain('DESTINATION_UNAVAILABLE');
+
+      const retargetIndex = downloadIpcSource.indexOf('retargetQueuedTransfers');
+      const saveIndex = downloadIpcSource.indexOf('saveSettings');
+      expect(retargetIndex).toBeGreaterThan(-1);
+      expect(saveIndex).toBeGreaterThan(-1);
+      expect(retargetIndex).toBeLessThan(saveIndex);
+    });
+
+    it('should surface the bilingual destination error in the renderer (FR-18.4, FR-12)', () => {
+      expect(downloadContextSource).toContain('settings_error_destination');
+      expect(downloadContextSource).toContain('DESTINATION_UNAVAILABLE');
+
+      expect(getTranslation('en', 'settings_error_destination')).toBe(
+        'The selected folder could not be created. The download folder was not changed and queued downloads keep their previous location.'
+      );
+      expect(getTranslation('es', 'settings_error_destination')).toBe(
+        'No se pudo crear la carpeta seleccionada. La carpeta de descargas no se cambió y las descargas en cola mantienen su ubicación anterior.'
+      );
+    });
+  });
 });

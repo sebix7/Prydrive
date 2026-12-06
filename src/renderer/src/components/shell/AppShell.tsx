@@ -352,7 +352,7 @@ export const AppShell: React.FC<AppShellProps> = (props) => {
   const { onRefreshQuota } = props;
   return (
     <DriveExplorerProvider onRefreshQuota={onRefreshQuota}>
-      <DownloadProvider>
+      <DownloadProvider language={props.language}>
         <AppShellContent {...props} />
       </DownloadProvider>
     </DriveExplorerProvider>

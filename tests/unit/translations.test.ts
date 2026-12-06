@@ -481,6 +481,7 @@ describe('Bilingual Localization Dictionary (US-6 / T6 / FR-15)', () => {
       'settings_browse_button',
       'settings_reset_button',
       'settings_save_button',
+      'settings_error_destination',
       // Google Workspace export menu
       'export_menu_title',
       'export_format_pdf',
@@ -489,8 +490,8 @@ describe('Bilingual Localization Dictionary (US-6 / T6 / FR-15)', () => {
       'export_format_pptx'
     ];
 
-    it('should have all 34 download, transfer, export, and settings keys defined and non-empty in English and Spanish (FR-12)', () => {
-      expect(requiredDownloadKeys).toHaveLength(34);
+    it('should have all 35 download, transfer, export, and settings keys defined and non-empty in English and Spanish (FR-12)', () => {
+      expect(requiredDownloadKeys).toHaveLength(35);
       requiredDownloadKeys.forEach((key) => {
         expect(translations.en[key]).toBeDefined();
         expect(translations.es[key]).toBeDefined();
@@ -624,6 +625,15 @@ describe('Bilingual Localization Dictionary (US-6 / T6 / FR-15)', () => {
 
       expect(getTranslation('en', 'settings_save_button')).toBe('Save');
       expect(getTranslation('es', 'settings_save_button')).toBe('Guardar');
+    });
+
+    it('should translate the unavailable destination error for retargeted queued downloads (US-13, FR-18.4, FR-12)', () => {
+      expect(getTranslation('en', 'settings_error_destination')).toBe(
+        'The selected folder could not be created. The download folder was not changed and queued downloads keep their previous location.'
+      );
+      expect(getTranslation('es', 'settings_error_destination')).toBe(
+        'No se pudo crear la carpeta seleccionada. La carpeta de descargas no se cambió y las descargas en cola mantienen su ubicación anterior.'
+      );
     });
 
     it('should accurately translate remote deletion notifications in English and Spanish (FR-16, FR-12)', () => {
