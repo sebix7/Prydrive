@@ -307,3 +307,4 @@ Any AI agent modifying or extending this repository must strictly adhere to the 
    - When the user asks a question or makes an inquiry, the agent must NOT modify the code and must exclusively provide a textual answer/explanation.
 10. **Mandatory `pnpm run dev` Restart Notification**:
    - Whenever code changes modify the Electron *Main Process* (`src/main/`), *Preload* (`src/preload/`), shared IPC contracts (`src/shared/`), dependencies (`package.json`), or Electron/Vite configuration, the agent MUST **ALWAYS** explicitly notify the user that restarting `pnpm run dev` is required for those changes to take effect.
+11. **Keep `README.md` current**: Whenever application behavior, commands, setup steps, or provider status change, update `README.md` in the same change and set its `Last updated: YYYY-MM-DD` line to the calendar date of that edit.
