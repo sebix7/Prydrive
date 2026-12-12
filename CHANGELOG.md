@@ -2,6 +2,13 @@
 
 All notable changes to this project will be documented in this file. See [commit-and-tag-version](https://github.com/absolute-version/commit-and-tag-version) for commit guidelines.
 
+## [0.11.3](https://github.com/sebix7/Prydrive/compare/v0.11.2...v0.11.3) (2026-12-12)
+
+
+### Features
+
+* **auth:** verify granted drive scope at sign-in and restore ([d636a56](https://github.com/sebix7/Prydrive/commit/d636a5617aa3b283895ad521f75472bc4f46572e))
+
 ## [0.11.2](https://github.com/sebix7/Prydrive/compare/v0.11.1...v0.11.2) (2026-12-06)
 
 
