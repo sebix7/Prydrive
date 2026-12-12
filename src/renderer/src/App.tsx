@@ -38,6 +38,7 @@ export const App: React.FC = () => {
   const [userProfile, setUserProfile] = useState<UserProfile | null>(null);
   const [errorKey, setErrorKey] = useState<TranslationKey | null>(null);
   const [customError, setCustomError] = useState<string | null>(null);
+  const [noticeKey, setNoticeKey] = useState<TranslationKey | null>(null);
   const [isOffline, setIsOffline] = useState(false);
   const [quota, setQuota] = useState<StorageQuota | null>(null);
   const [isLoadingQuota, setIsLoadingQuota] = useState(false);
@@ -71,6 +72,7 @@ export const App: React.FC = () => {
   const clearError = () => {
     setErrorKey(null);
     setCustomError(null);
+    setNoticeKey(null);
   };
 
   const handleConfirmDisconnect = async () => {
@@ -142,6 +144,10 @@ export const App: React.FC = () => {
           setUserProfile(null);
           setAuthState('unauthenticated');
           setErrorKey('error_session_expired');
+        } else if (result.error?.code === 'DRIVE_SCOPE_MISSING') {
+          setUserProfile(null);
+          setAuthState('unauthenticated');
+          setNoticeKey('error_drive_scope_missing');
         } else {
           setUserProfile(null);
           setAuthState('unauthenticated');
@@ -194,6 +200,9 @@ export const App: React.FC = () => {
           setIsOffline(true);
           setAuthState('offline');
           setErrorKey('error_no_internet');
+        } else if (result.error?.code === 'DRIVE_SCOPE_MISSING') {
+          setNoticeKey('error_drive_scope_missing');
+          setAuthState('unauthenticated');
         } else {
           setCustomError(result.error?.message || 'Login failed');
           setAuthState('unauthenticated');
@@ -361,6 +370,7 @@ export const App: React.FC = () => {
           theme={theme}
           onToggleTheme={toggleTheme}
           onOpenAbout={() => setIsAboutModalOpen(true)}
+          noticeKey={noticeKey}
         />
       )}
 

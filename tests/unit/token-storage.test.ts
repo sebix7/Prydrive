@@ -91,6 +91,43 @@ describe('TokenStorage (safeStorage Native Encryption)', () => {
     expect(await tokenStorage.loadSession()).toBeNull();
   });
 
+  it('should persist granted scopes with the session (Spec 001 US-7 / T7 / FR-16)', async () => {
+    await tokenStorage.saveSession({
+      refreshToken: 'mock_refresh_token_with_scopes',
+      email: 'test@example.com',
+      savedAt: Date.now(),
+      scopes: [
+        'https://www.googleapis.com/auth/drive',
+        'https://www.googleapis.com/auth/userinfo.email'
+      ]
+    });
+
+    const session = await tokenStorage.loadSession();
+    expect(session?.scopes).toEqual([
+      'https://www.googleapis.com/auth/drive',
+      'https://www.googleapis.com/auth/userinfo.email'
+    ]);
+  });
+
+  it('should drop malformed scope data so the session is validated as legacy (FR-19)', async () => {
+    const { safeStorage } = await import('electron');
+    const malformed = JSON.stringify({
+      refreshToken: 'mock_legacy_token',
+      email: 'test@example.com',
+      savedAt: Date.now(),
+      scopes: 'not-an-array'
+    });
+    fs.writeFileSync(
+      path.join(testDir, 'auth_session.enc'),
+      safeStorage.encryptString(malformed)
+    );
+
+    const session = await tokenStorage.loadSession();
+    expect(session).not.toBeNull();
+    expect(session?.refreshToken).toBe('mock_legacy_token');
+    expect(session?.scopes).toBeUndefined();
+  });
+
   it('should handle corrupted session file by returning null and cleaning up', async () => {
     const sessionFilePath = path.join(testDir, 'auth_session.enc');
     fs.writeFileSync(sessionFilePath, Buffer.from('corrupted_garbage_bytes'));

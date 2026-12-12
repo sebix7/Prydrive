@@ -6,6 +6,10 @@ import { TokenStorage } from '../core/token-storage';
 import { GoogleAuthClient } from '../core/google-client';
 import { evaluateAuthError } from '../core/error-evaluator';
 import { isNetworkAvailable } from '../core/network';
+import { DRIVE_SCOPE, hasDriveScope, isInsufficientPermissionError } from '../core/session-scope';
+
+const DRIVE_SCOPE_MISSING_MESSAGE =
+  'Drive access was not granted. Sign in again and keep the Drive permission checked.';
 
 export class AuthIpcController {
   private isAwaitingAuth = false;
@@ -68,7 +72,21 @@ export class AuthIpcController {
         this.currentOAuthServer = null;
 
         // Exchange code for tokens
-        const { refreshToken } = await this.googleClient.exchangeCodeForTokens(code, redirectUri);
+        const { refreshToken, scopes } = await this.googleClient.exchangeCodeForTokens(code, redirectUri);
+
+        // Google can grant fewer scopes than requested; a Drive-less session is useless (FR-16, FR-17)
+        if (!hasDriveScope(scopes)) {
+          this.googleClient.clearCachedClient();
+          this.isAwaitingAuth = false;
+          return {
+            success: false,
+            error: {
+              code: 'DRIVE_SCOPE_MISSING',
+              message: DRIVE_SCOPE_MISSING_MESSAGE
+            }
+          };
+        }
+
         const profile = await this.googleClient.fetchUserProfile(refreshToken);
 
         // Encrypt and persist
@@ -76,7 +94,8 @@ export class AuthIpcController {
           refreshToken,
           email: profile.email,
           displayName: profile.displayName,
-          savedAt: Date.now()
+          savedAt: Date.now(),
+          scopes
         });
 
         this.isAwaitingAuth = false;
@@ -131,6 +150,19 @@ export class AuthIpcController {
             };
           }
 
+          // Recorded scopes are authoritative: no Drive scope, no connected state (FR-18)
+          if (Array.isArray(session.scopes) && !hasDriveScope(session.scopes)) {
+            this.googleClient.clearCachedClient();
+            await this.tokenStorage.wipeSession();
+            return {
+              success: false,
+              error: {
+                code: 'DRIVE_SCOPE_MISSING',
+                message: DRIVE_SCOPE_MISSING_MESSAGE
+              }
+            };
+          }
+
           // Pre-check network before calling Google API to avoid DNS hanging (EC-5)
           const hasConnection = await this.networkCheck();
           if (!hasConnection) {
@@ -148,6 +180,32 @@ export class AuthIpcController {
                 message: 'Network offline: Unable to verify session with Google.'
               }
             };
+          }
+
+          // Sessions written before scope recording get one probe (FR-19, FR-20)
+          if (!Array.isArray(session.scopes)) {
+            try {
+              await this.googleClient.probeDriveAccess(session.refreshToken);
+            } catch (probeErr) {
+              if (isInsufficientPermissionError(probeErr)) {
+                this.googleClient.clearCachedClient();
+                await this.tokenStorage.wipeSession();
+                return {
+                  success: false,
+                  error: {
+                    code: 'DRIVE_SCOPE_MISSING',
+                    message: DRIVE_SCOPE_MISSING_MESSAGE
+                  }
+                };
+              }
+              // Network/unknown probe failures must never purge a session (FR-8)
+              throw probeErr;
+            }
+
+            await this.tokenStorage.saveSession({
+              ...session,
+              scopes: [DRIVE_SCOPE]
+            });
           }
 
           // Validate token by fetching user profile

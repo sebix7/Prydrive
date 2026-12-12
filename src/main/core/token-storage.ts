@@ -52,6 +52,14 @@ export class TokenStorage {
         throw new Error('Incomplete session format');
       }
 
+      // Malformed scope data is dropped so the session is treated as legacy (FR-19)
+      if (
+        parsed.scopes !== undefined &&
+        (!Array.isArray(parsed.scopes) || parsed.scopes.some((scope) => typeof scope !== 'string'))
+      ) {
+        delete parsed.scopes;
+      }
+
       return parsed;
     } catch {
       // If corrupted or decryption fails, clean up the bad session file

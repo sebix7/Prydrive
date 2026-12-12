@@ -3,6 +3,7 @@ import { AuthIpcController } from '../../src/main/ipc/auth-ipc';
 import { TokenStorage } from '../../src/main/core/token-storage';
 import { GoogleAuthClient } from '../../src/main/core/google-client';
 import { IPC_CHANNELS } from '../../src/shared/ipc-channels';
+import { DRIVE_SCOPE } from '../../src/main/core/session-scope';
 import type { IpcResult, UserProfile } from '../../src/shared/types';
 import * as path from 'path';
 import * as fs from 'fs';
@@ -65,12 +66,15 @@ describe('Auth Flow Integration (US-1 / T1)', () => {
     // Mock token exchange and user profile
     vi.spyOn(googleClient, 'exchangeCodeForTokens').mockResolvedValue({
       refreshToken: 'mock_valid_refresh_token_789',
-      accessToken: 'mock_access_token'
+      accessToken: 'mock_access_token',
+      scopes: [DRIVE_SCOPE, 'email']
     });
     vi.spyOn(googleClient, 'fetchUserProfile').mockResolvedValue({
       email: 'alex@example.com',
       displayName: 'Alex Smith'
     });
+    // Legacy sessions (no recorded scopes) probe Drive; default to a Drive-capable token
+    vi.spyOn(googleClient, 'probeDriveAccess').mockResolvedValue(undefined);
 
     authController = new AuthIpcController(
       tokenStorage,
@@ -125,6 +129,128 @@ describe('Auth Flow Integration (US-1 / T1)', () => {
     expect(saved).not.toBeNull();
     expect(saved?.refreshToken).toBe('mock_valid_refresh_token_789');
     expect(saved?.email).toBe('alex@example.com');
+    // Granted scopes are recorded with the session (FR-16)
+    expect(saved?.scopes).toEqual([DRIVE_SCOPE, 'email']);
+  });
+
+  it('should reject a login whose granted scopes lack Drive access and persist nothing (FR-16, FR-17, EC-7)', async () => {
+    const { shell } = await import('electron');
+    vi.mocked(shell.openExternal).mockClear();
+
+    vi.mocked(googleClient.exchangeCodeForTokens).mockResolvedValueOnce({
+      refreshToken: 'mock_drive_less_token',
+      accessToken: 'mock_access_token',
+      scopes: ['openid', 'email', 'profile']
+    });
+
+    const initiateHandler = registeredHandlers.get(IPC_CHANNELS.AUTH_INITIATE);
+    const loginPromise = initiateHandler!() as Promise<IpcResult<UserProfile>>;
+
+    await new Promise((r) => setTimeout(r, 100));
+
+    const openedUrl = (shell.openExternal as unknown as { mock: { calls: [string][] } }).mock.calls[0][0];
+    const redirectUri = new URL(openedUrl).searchParams.get('redirect_uri');
+    const port = new URL(redirectUri!).port;
+
+    await new Promise<void>((resolve, reject) => {
+      http.get(`http://127.0.0.1:${port}/?code=mock_code_no_drive_scope`, (res) => {
+        expect(res.statusCode).toBe(200);
+        resolve();
+      }).on('error', reject);
+    });
+
+    const result = await loginPromise;
+    expect(result.success).toBe(false);
+    expect(result.error?.code).toBe('DRIVE_SCOPE_MISSING');
+    expect(result.data).toBeUndefined();
+
+    // No session may be written and the profile must not even be requested (FR-17)
+    expect(await tokenStorage.loadSession()).toBeNull();
+    expect(googleClient.fetchUserProfile).not.toHaveBeenCalled();
+    expect(authController.isAwaiting()).toBe(false);
+  });
+
+  it('should purge a stored session whose recorded scopes lack Drive without contacting Google (FR-18, EC-8)', async () => {
+    await tokenStorage.saveSession({
+      refreshToken: 'mock_legacy_drive_less_token',
+      email: 'alex@example.com',
+      savedAt: Date.now(),
+      scopes: ['openid', 'email', 'https://www.googleapis.com/auth/userinfo.profile']
+    });
+    vi.mocked(googleClient.probeDriveAccess).mockClear();
+    vi.mocked(googleClient.fetchUserProfile).mockClear();
+
+    const restoreHandler = registeredHandlers.get(IPC_CHANNELS.AUTH_RESTORE_SESSION);
+    const result = (await restoreHandler!()) as IpcResult<{ profile: UserProfile; state: string }>;
+
+    expect(result.success).toBe(false);
+    expect(result.error?.code).toBe('DRIVE_SCOPE_MISSING');
+    expect(result.data).toBeUndefined();
+    expect(googleClient.probeDriveAccess).not.toHaveBeenCalled();
+    expect(googleClient.fetchUserProfile).not.toHaveBeenCalled();
+    expect(await tokenStorage.loadSession()).toBeNull();
+  });
+
+  it('should purge a legacy session when the Drive probe reports insufficient permission (FR-19, FR-20, EC-9)', async () => {
+    await tokenStorage.saveSession({
+      refreshToken: 'mock_legacy_token',
+      email: 'alex@example.com',
+      savedAt: Date.now()
+    });
+    vi.mocked(googleClient.probeDriveAccess).mockRejectedValueOnce(
+      Object.assign(new Error('Insufficient Permission'), {
+        code: 403,
+        response: {
+          status: 403,
+          data: { error: { code: 403, message: 'Insufficient Permission', errors: [{ reason: 'insufficientPermissions' }] } }
+        }
+      })
+    );
+
+    const restoreHandler = registeredHandlers.get(IPC_CHANNELS.AUTH_RESTORE_SESSION);
+    const result = (await restoreHandler!()) as IpcResult<{ profile: UserProfile; state: string }>;
+
+    expect(result.success).toBe(false);
+    expect(result.error?.code).toBe('DRIVE_SCOPE_MISSING');
+    expect(await tokenStorage.loadSession()).toBeNull();
+  });
+
+  it('should backfill recorded scopes on a legacy session whose probe succeeds (FR-19, FR-20, EC-9)', async () => {
+    await tokenStorage.saveSession({
+      refreshToken: 'mock_legacy_valid_token',
+      email: 'alex@example.com',
+      displayName: 'Alex Smith',
+      savedAt: Date.now()
+    });
+
+    const restoreHandler = registeredHandlers.get(IPC_CHANNELS.AUTH_RESTORE_SESSION);
+    const result = (await restoreHandler!()) as IpcResult<{ profile: UserProfile; state: string }>;
+
+    expect(result.success).toBe(true);
+    expect(result.data?.state).toBe('authenticated');
+    expect(googleClient.probeDriveAccess).toHaveBeenCalledTimes(1);
+
+    const saved = await tokenStorage.loadSession();
+    expect(saved?.scopes).toEqual([DRIVE_SCOPE]);
+    expect(saved?.refreshToken).toBe('mock_legacy_valid_token');
+  });
+
+  it('should preserve a legacy session when the Drive probe fails for network reasons (FR-8, FR-20)', async () => {
+    await tokenStorage.saveSession({
+      refreshToken: 'mock_legacy_offline_token',
+      email: 'alex@example.com',
+      savedAt: Date.now()
+    });
+    vi.mocked(googleClient.probeDriveAccess).mockRejectedValueOnce(
+      Object.assign(new Error('getaddrinfo ENOTFOUND www.googleapis.com'), { code: 'ENOTFOUND' })
+    );
+
+    const restoreHandler = registeredHandlers.get(IPC_CHANNELS.AUTH_RESTORE_SESSION);
+    const result = (await restoreHandler!()) as IpcResult<{ profile: UserProfile; state: string }>;
+
+    expect(result.success).toBe(false);
+    expect(result.error?.code).toBe('NETWORK_OFFLINE');
+    expect(await tokenStorage.loadSession()).not.toBeNull();
   });
 
   it('should prevent concurrent login initiations (EC-6 debounce protection)', async () => {

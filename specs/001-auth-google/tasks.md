@@ -23,3 +23,7 @@
 - [x] **T6. Implement interactive English/Spanish language toggle across all views and dialogs.** US-6 (FR-15)
   - Depends on: T1
   - Done when: An interactive language toggle allows switching between English (default) and Spanish, dynamically updating all visible text labels, waiting messages, dialogs, and alert banners with 100% dictionary key parity between languages. Verified via dictionary symmetry unit tests.
+
+- [x] **T7. Implement Drive scope verification at sign-in and on session restoration with an actionable recovery message.** US-7 (FR-16, FR-17, FR-18, FR-19, FR-20, EC-7, EC-8, EC-9, EC-10)
+  - Depends on: T1, T3
+  - Done when: The token exchange reads the granted scopes and refuses to persist any session lacking `https://www.googleapis.com/auth/drive`, returning `DRIVE_SCOPE_MISSING` and an actionable localized (EN/ES) Welcome banner instead of an authenticated view; the granted scopes are recorded with the session and re-checked on startup, purging Drive-less sessions before any connected state is shown; sessions from previous versions without recorded scopes run a single `files.list` probe that backfills working sessions and purges Drive-less ones, while never purging on network failures. Verified via pure scope-parsing unit tests (fail-closed) and IPC integration tests covering rejection, purge, backfill, and offline preservation.

@@ -38,6 +38,11 @@ export interface AuthSessionData {
   email: string;
   displayName?: string;
   savedAt: number;
+  /**
+   * Scopes Google actually granted at sign-in. Absent on sessions written by
+   * earlier app versions, which are validated through a Drive probe instead.
+   */
+  scopes?: string[];
 }
 
 export type StorageItemType =

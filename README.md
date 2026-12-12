@@ -8,7 +8,7 @@ Prydrive is a desktop application for managing Google Drive files and folders. I
 
 ## Features
 
-- Sign in with Google through the system browser, restore the session silently on later launches, and disconnect securely.
+- Sign in with Google through the system browser, restore the session silently on later launches, disconnect securely, and verify that Google actually granted Drive access (asking you to sign in again if the Drive permission was left unchecked).
 - Browse Drive folders with breadcrumbs and a directory tree.
 - Read quota and folder telemetry from the status bar.
 - Download files and download folders as ZIP archives through a sequential queue with progress, cancellation, retry, and open-destination actions.
@@ -47,6 +47,8 @@ Prydrive uses OAuth 2.0 with a local loopback redirect, so the client must be a 
 
 While the consent screen stays in Testing mode, Google may show an unverified-app notice; that notice is expected and does not indicate a configuration error.
 
+On the consent screen, keep the Google Drive permission checked. If only email and profile access are granted, Prydrive rejects the sign-in and asks you to authorize again rather than keeping a session that cannot read your Drive.
+
 ## Getting started
 
 ```bash
@@ -79,4 +81,4 @@ pnpm run typecheck
 - [Specifications](specs/)
 - [Changelog](CHANGELOG.md)
 
-Last updated: 2026-12-06
+Last updated: 2026-12-10

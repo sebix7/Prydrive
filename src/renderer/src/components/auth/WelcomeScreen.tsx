@@ -1,7 +1,8 @@
 import React, { useState, useEffect } from 'react';
-import { ArrowRight, Info } from 'lucide-react';
+import { ArrowRight, Info, ShieldAlert } from 'lucide-react';
 import type { LanguageCode, ThemeMode } from '../../../../shared/types';
 import { getTranslation } from '../../../../shared/i18n/translations';
+import type { TranslationKey } from '../../../../shared/i18n/translations';
 import {
   getTechnicalIndexStrip,
   getGoogleSignInButtonClasses,
@@ -33,6 +34,7 @@ interface WelcomeScreenProps {
   theme?: ThemeMode;
   onToggleTheme?: () => void;
   onOpenAbout?: () => void;
+  noticeKey?: TranslationKey | null;
 }
 
 export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
@@ -42,7 +44,8 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
   onLanguageChange,
   theme = 'light',
   onToggleTheme,
-  onOpenAbout
+  onOpenAbout,
+  noticeKey = null
 }) => {
   const [isClicking, setIsClicking] = useState(false);
 
@@ -143,6 +146,20 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
           <p className="font-sans text-xs text-[#4A4E54] dark:text-[#9CA3AF] mb-4 max-w-xs leading-normal">
             {getTranslation(language, 'welcome_subtitle')}
           </p>
+
+          {/* Actionable Drive-access notice when Google did not grant the Drive scope (FR-17) */}
+          {noticeKey && (
+            <div
+              data-testid="drive-scope-notice"
+              role="alert"
+              className="w-full mb-3 flex items-start gap-2 px-3 py-2.5 rounded-[4px] border border-[rgba(217,93,30,0.32)] dark:border-[rgba(249,115,22,0.36)] bg-[rgba(217,93,30,0.08)] dark:bg-[rgba(249,115,22,0.14)] text-left"
+            >
+              <ShieldAlert className="w-4 h-4 mt-0.5 shrink-0 text-[#D95D1E] dark:text-[#F97316]" />
+              <p className="font-sans text-[11px] leading-relaxed text-[#8A3F14] dark:text-[#FDBA74]">
+                {getTranslation(language, noticeKey)}
+              </p>
+            </div>
+          )}
 
           {/* Adaptive Provider Showcase (FR-3, FR-4, FR-5) */}
           {isCompact ? (

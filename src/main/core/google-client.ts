@@ -1,6 +1,7 @@
 import 'dotenv/config';
 import { google, type drive_v3 } from 'googleapis';
 import type { UserProfile } from '../../shared/types';
+import { parseGrantedScopes } from './session-scope';
 
 type OAuth2Client = InstanceType<typeof google.auth.OAuth2>;
 
@@ -80,7 +81,10 @@ export class GoogleAuthClient {
     return google.drive({ version: 'v3', auth: client });
   }
 
-  async exchangeCodeForTokens(code: string, redirectUri: string): Promise<{ refreshToken: string; accessToken: string }> {
+  async exchangeCodeForTokens(
+    code: string,
+    redirectUri: string
+  ): Promise<{ refreshToken: string; accessToken: string; scopes: string[] }> {
     const client = this.createOAuthClient(redirectUri);
     const { tokens } = await client.getToken(code);
     client.setCredentials(tokens);
@@ -97,8 +101,35 @@ export class GoogleAuthClient {
 
     return {
       refreshToken: tokens.refresh_token,
-      accessToken: tokens.access_token || ''
+      accessToken: tokens.access_token || '',
+      // Granted scopes may be narrower than the requested set (Spec 001 FR-16)
+      scopes: parseGrantedScopes(tokens.scope)
     };
+  }
+
+  /**
+   * Minimal Drive call used to validate legacy sessions that carry no recorded
+   * scopes (Spec 001 FR-19). Reuses the same listing parameters as real folder
+   * loads so a token without full Drive access fails here too.
+   */
+  async probeDriveAccess(refreshToken: string): Promise<void> {
+    const client = this.getAuthenticatedClient(refreshToken);
+
+    try {
+      const drive = google.drive({ version: 'v3', auth: client });
+      await drive.files.list({
+        q: 'trashed = false',
+        fields: 'files(id)',
+        pageSize: 1,
+        supportsAllDrives: true,
+        includeItemsFromAllDrives: true
+      });
+    } catch (err) {
+      if (this.isAuthInvalidationError(err)) {
+        this.clearCachedClient();
+      }
+      throw err;
+    }
   }
 
   async fetchUserProfile(refreshToken: string): Promise<UserProfile> {

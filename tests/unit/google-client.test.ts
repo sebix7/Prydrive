@@ -96,4 +96,45 @@ describe('GoogleAuthClient In-Memory OAuth2Client Caching (Spec 012 US-8 / T8 / 
     expect(mainIndexSource).toContain('DownloadQueueManager');
     expect(authIpcSource).toContain('clearCachedClient()');
   });
+
+  describe('Drive permission probe (Spec 001 US-7 / T7 / FR-19, FR-20)', () => {
+    it('should issue a single minimal files.list call to prove Drive access', async () => {
+      const authClient = new GoogleAuthClient('test-id', 'test-secret');
+      const list = vi.fn().mockResolvedValue({ data: { files: [] } });
+
+      vi.spyOn(google, 'drive').mockReturnValue({
+        files: { list }
+      } as unknown as ReturnType<typeof google.drive>);
+
+      await expect(authClient.probeDriveAccess('refresh-token-legacy')).resolves.toBeUndefined();
+
+      expect(list).toHaveBeenCalledTimes(1);
+      expect(list).toHaveBeenCalledWith(
+        expect.objectContaining({
+          q: 'trashed = false',
+          fields: 'files(id)',
+          pageSize: 1
+        })
+      );
+    });
+
+    it('should propagate the 403 insufficient permission error so the caller can purge', async () => {
+      const authClient = new GoogleAuthClient('test-id', 'test-secret');
+      const permissionError = Object.assign(new Error('Insufficient Permission'), {
+        code: 403,
+        response: {
+          status: 403,
+          data: { error: { errors: [{ reason: 'insufficientPermissions' }] } }
+        }
+      });
+
+      vi.spyOn(google, 'drive').mockReturnValue({
+        files: { list: vi.fn().mockRejectedValue(permissionError) }
+      } as unknown as ReturnType<typeof google.drive>);
+
+      await expect(authClient.probeDriveAccess('refresh-token-drive-less')).rejects.toThrow(
+        'Insufficient Permission'
+      );
+    });
+  });
 });

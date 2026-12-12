@@ -55,7 +55,7 @@ flowchart TD
 - `vitest.config.ts`: Test runner configuration with jsdom for UI and node for Main.
 
 ### Shared Contracts (`src/shared/`)
-- `src/shared/types.ts`: Strongly typed domain models: `AuthState`, `UserProfile`, `StorageQuota`, `AuthError`, `LanguageCode` ('en' | 'es'), and `IpcResult<T>`.
+- `src/shared/types.ts`: Strongly typed domain models: `AuthState`, `UserProfile`, `StorageQuota`, `AuthError`, `LanguageCode` ('en' | 'es'), `IpcResult<T>`, and `AuthSessionData` (now carrying the recorded granted `scopes`).
 - `src/shared/ipc-channels.ts`: String constants for all IPC channels (`AUTH_LOGIN_INITIATE`, `AUTH_LOGIN_CANCEL`, `AUTH_GET_STATE`, `AUTH_RESTORE_SESSION`, `AUTH_DISCONNECT`, `STORAGE_GET_QUOTA`, `APP_SET_LANGUAGE`).
 
 ### Preload Bridge (`src/preload/`)
@@ -64,18 +64,19 @@ flowchart TD
 
 ### Main Process (`src/main/`)
 - `src/main/index.ts`: Application lifecycle entry point, browser window creation (`contextIsolation: true`, `nodeIntegration: false`), safeStorage readiness check, and IPC handler registration.
-- `src/main/core/token-storage.ts`: Handles encryption and persistence of OAuth refresh tokens using `electron.safeStorage` and atomic file write in `app.getPath('userData')/auth_session.enc`.
+- `src/main/core/token-storage.ts`: Handles encryption and persistence of OAuth refresh tokens using `electron.safeStorage` and atomic file write in `app.getPath('userData')/auth_session.enc`; persists and loads the recorded granted `scopes` (absent on sessions written by previous versions).
 - `src/main/core/oauth-server.ts`: Ephemeral local HTTP loopback server (binds to `127.0.0.1` on dynamic ports with up to 3 retries), manages 60-second abort timer, and captures authorization code.
-- `src/main/core/google-client.ts`: Wraps `googleapis.google.auth.OAuth2` client, manages token exchange, token refresh, and Drive v3 `about.get` quota calls.
-- `src/main/ipc/auth-ipc.ts`: IPC handlers for initiating login, canceling waiting state, restoring background session, and disconnecting.
+- `src/main/core/session-scope.ts`: Pure scope helpers: `parseGrantedScopes(value: unknown): string[]` (fail-closed on missing/unparsable values) and `hasDriveScope(scopes: readonly string[]): boolean`.
+- `src/main/core/google-client.ts`: Wraps `googleapis.google.auth.OAuth2` client, manages token exchange (returning the granted scopes), token refresh, a minimal `probeDriveAccess` call for legacy sessions, and Drive v3 `about.get` quota calls.
+- `src/main/ipc/auth-ipc.ts`: IPC handlers for initiating login, canceling waiting state, restoring background session, and disconnecting; enforces the Drive scope rule at exchange time (`DRIVE_SCOPE_MISSING`) and at restoration time (recorded-scope check plus legacy probe).
 - `src/main/ipc/storage-ipc.ts`: IPC handler for retrieving user email and storage quota metrics.
 
 ### Renderer Process (`src/renderer/`)
 - `src/renderer/index.html`: Base HTML template with UTF-8 encoding and viewport configuration.
 - `src/renderer/src/main.tsx`: React DOM mount point.
 - `src/renderer/src/App.tsx`: Root view orchestrator managing `authState`, current user, and error notifications.
-- `src/renderer/src/i18n/translations.ts`: Pure dictionary mapping for English (default) and Spanish strings.
-- `src/renderer/src/components/auth/WelcomeScreen.tsx`: Initial welcome screen rendering the "Sign in with Google" button (with debounce protection) and language toggle.
+- `src/renderer/src/i18n/translations.ts`: Pure dictionary mapping for English (default) and Spanish strings (re-exports the shared dictionary in `src/shared/i18n/translations.ts`, where the new Drive-access message keys live).
+- `src/renderer/src/components/auth/WelcomeScreen.tsx`: Initial welcome screen rendering the "Sign in with Google" button (with debounce protection) and language toggle; also renders the actionable Drive-access banner when the last attempt was rejected for missing scope.
 - `src/renderer/src/components/auth/AwaitingAuthModal.tsx`: Modal overlay indicating browser authorization in progress with animated loader, explanatory message, and "Cancel" button.
 - `src/renderer/src/components/auth/DisconnectModal.tsx`: Confirmation dialog preventing accidental account disconnections.
 - `src/renderer/src/components/layout/Header.tsx`: Minimalist header displaying active email, storage quota bar, language switch, and disconnect action.
@@ -86,6 +87,7 @@ flowchart TD
 - `tests/unit/error-evaluator.test.ts`: Pure unit tests categorizing errors into offline vs revoked credentials.
 - `tests/unit/translations.test.ts`: Integrity tests ensuring dictionary symmetry between EN and ES.
 - `tests/unit/oauth-server.test.ts`: Unit tests verifying loopback server timeout, cancellation, and port retry handling.
+- `tests/unit/session-scope.test.ts`: Pure unit tests for granted-scope parsing (fail-closed on missing/unparsable values) and Drive scope detection (full `auth/drive` only, not `drive.readonly`/`drive.metadata.readonly`).
 - `tests/unit/token-storage.test.ts`: Unit tests validating encryption/decryption flows with mocked safeStorage.
 - `tests/integration/auth-ipc.test.ts`: Integration test verifying full IPC communication cycle for login, restoration, and sign-out.
 
@@ -144,6 +146,21 @@ export function selectAlternatePort(attempt: number, basePort = 0): number {
 }
 ```
 
+### 2.4 Granted Scope Verification
+```typescript
+export const DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive';
+
+// Fail-closed: anything that is not a non-empty string of space-separated scopes yields []
+export function parseGrantedScopes(value: unknown): string[] {
+  // Trims, splits on whitespace, drops empties, de-duplicates
+}
+
+// Requires the full Drive scope exactly; readonly / metadata.readonly variants do not qualify
+export function hasDriveScope(scopes: readonly string[]): boolean {
+  return scopes.includes(DRIVE_SCOPE);
+}
+```
+
 ---
 
 ## 3. Algorithm in Pseudocode
@@ -172,7 +189,7 @@ FUNCTION initiateGoogleLogin():
   SET assignedPort = localServer.address().port
   SET redirectUri = "http://127.0.0.1:" + assignedPort
 
-  GENERATE googleAuthUrl WITH clientId, redirectUri, scopes=["https://www.googleapis.com/auth/drive.metadata.readonly", "https://www.googleapis.com/auth/userinfo.email"]
+  GENERATE googleAuthUrl WITH clientId, redirectUri, scopes=["https://www.googleapis.com/auth/drive", "https://www.googleapis.com/auth/userinfo.email", "https://www.googleapis.com/auth/userinfo.profile"]
 
   START timer FOR 60 SECONDS:
     ON timeout:
@@ -189,8 +206,13 @@ FUNCTION initiateGoogleLogin():
       CANCEL timer
       CLOSE localServer
       EXCHANGE code FOR tokens WITH Google OAuth endpoint
+      SET grantedScopes = parseGrantedScopes(tokens.scope)
+      IF hasDriveScope(grantedScopes) IS false THEN:
+        DISCARD tokens
+        SET loginInProgress = false
+        RETURN error("DRIVE_SCOPE_MISSING")
       ENCRYPT refreshToken VIA safeStorage
-      SAVE encryptedToken TO disk
+      SAVE encryptedToken AND grantedScopes TO disk
       FETCH user email AND quota
       SET loginInProgress = false
       TRANSITION TO "authenticated" state
@@ -215,8 +237,24 @@ FUNCTION restoreSessionOnStartup():
     DELETE "auth_session.enc"
     RETURN state("unauthenticated", error="Credentials corrupted")
 
+  // Recorded scopes take precedence: no Drive scope means no connected state at all (FR-18)
+  IF session.scopes IS recorded AND hasDriveScope(session.scopes) IS false THEN:
+    DELETE "auth_session.enc"
+    RETURN state("unauthenticated", alert="DRIVE_SCOPE_MISSING")
+
   TRY:
     INITIALIZE GoogleClient WITH decryptedRefreshToken
+    IF session.scopes IS NOT recorded THEN:
+      // Legacy session: one probe decides between self-heal and purge (FR-19, FR-20)
+      TRY:
+        CALL drivePermissionProbe()
+      CATCH ProbeError AS probeErr:
+        IF probeErr.status IS 403 AND probeErr.reason IS "insufficientPermissions" THEN:
+          DELETE "auth_session.enc"
+          RETURN state("unauthenticated", alert="DRIVE_SCOPE_MISSING")
+        ELSE:
+          THROW probeErr   // Network/unknown: never purge (FR-8)
+      SAVE session WITH scopes = [DRIVE_SCOPE]
     FETCH user profile AND storage quota
     RETURN state("authenticated", user, quota)
   CATCH Error AS err:
@@ -241,6 +279,18 @@ FUNCTION getStorageQuota():
   CATCH Error AS err:
     RETURN fallback("Storage details unavailable", canRetry=true)
 ```
+
+### 3.4 Drive Permission Probe for Legacy Sessions (`US-7`)
+```text
+FUNCTION drivePermissionProbe():
+  CALL drive.files.list(fields="files(id)", pageSize=1, q="trashed = false")
+  RETURN success()   // Any 200 response proves the token can reach Drive
+```
+
+The probe is a single minimal call, executed only when the session file has no recorded scopes (sessions written before scope recording). Failure classification:
+- HTTP 403 with reason `insufficientPermissions` $\rightarrow$ Drive scope was never granted: purge the session and show the actionable message.
+- HTTP 401 / `invalid_grant` $\rightarrow$ propagate to the standard `evaluateAuthError` path (existing revocation handling).
+- Network errors / timeouts / 5xx $\rightarrow$ propagate, preserving credentials per FR-8.
 
 ---
 
@@ -283,7 +333,18 @@ export interface IpcResult<T> {
     message: string;
   };
 }
+
+export interface AuthSessionData {
+  refreshToken: string;
+  email: string;
+  displayName?: string;
+  savedAt: number;
+  /** Granted scopes recorded at sign-in; absent on sessions from previous versions. */
+  scopes?: string[];
+}
 ```
+
+Auth-layer error codes consumed by the Renderer: `AUTH_FAILED`, `AUTH_CANCELLED`, `AUTH_TIMEOUT`, `NETWORK_OFFLINE`, `TOKEN_REVOKED`, and the new `DRIVE_SCOPE_MISSING` (rendered as the actionable localized Drive-access message).
 
 ### 4.3 Component Hierarchy & Layout
 ```text
@@ -298,6 +359,7 @@ export interface IpcResult<T> {
   │     ├── <AppLogo />
   │     ├── <LanguageToggle /> (Top right)
   │     ├── <SignInWithGoogleButton disabled={isAwaiting} onClick={handleSignIn} />
+  │     ├── <DriveAccessAlert /> (If last attempt failed with DRIVE_SCOPE_MISSING)
   │     └── <OfflineAlert retry={handleRetry} /> (If offline)
   │
   ├── <AwaitingAuthModal isOpen={isAwaiting} onCancel={handleCancel} timeoutSec={60} />
@@ -314,6 +376,8 @@ export interface IpcResult<T> {
 | **OS `safeStorage` Credential Encryption** | Plaintext JSON or `localStorage` | Plaintext tokens on disk expose user Drive access to local malware. `safeStorage` leverages DPAPI on Windows and Keychain on macOS, complying with Constitution Principle 5. |
 | **Dynamic Ephemeral Port (`127.0.0.1:0`)** | Fixed port (e.g. `127.0.0.1:8080`) | Fixed ports cause collisions with local servers (Apache, WAMP, IIS, Vite dev servers). Dynamic ports with up to 3 retries ensure collision-free binding. |
 | **Non-Destructive Offline Startup** | Immediate token wipe on startup error | Wiping tokens on network timeouts destroys valid sessions when users launch the app on flights, unstable Wi-Fi, or without connection. Differentiating `invalid_grant` preserves sessions. |
+| **Fail-Closed Scope Verification** | Trusting the requested scope set / trusting that Google granted everything | Google's granular consent lets users uncheck the Drive permission while still granting email/profile, producing a "connected" session where every Drive call fails with a raw 403. Verifying the granted scopes in the token response and refusing to persist a Drive-less session is the only way to guarantee the authenticated view is usable. |
+| **One-Time Probe for Legacy Sessions** | Purging every session without recorded scopes | Forcing a re-login for all existing users is unnecessary churn; a single minimal `files.list` probe distinguishes Drive-capable sessions (backfilled and kept) from Drive-less ones (purged), while never purging on network errors. |
 | **Vitest for Testing Suite** | Jest | Vitest integrates directly with Vite and ESM configurations with near-instant execution speed and built-in TypeScript support. |
 
 ---
@@ -331,6 +395,10 @@ All code follows strict TDD: unit tests are written first in red, minimal code i
 - **`tests/unit/error-evaluator.test.ts`**:
   - Test HTTP 400 / 401 / `invalid_grant` $\rightarrow$ `category = TOKEN_REVOKED`, `shouldPurgeCredentials = true`.
   - Test `ENOTFOUND` / `ETIMEDOUT` / network disconnect $\rightarrow$ `category = NETWORK_OFFLINE`, `shouldPurgeCredentials = false`.
+- **`tests/unit/session-scope.test.ts`**:
+  - Parse a space-separated `scope` string into a trimmed, de-duplicated array.
+  - Fail-closed: `undefined`, `null`, empty string, and non-string values yield `[]`.
+  - `hasDriveScope` returns true only for the full `auth/drive` scope; `drive.readonly` and `drive.metadata.readonly` do not qualify.
 - **`tests/unit/translations.test.ts`**:
   - Verify 100% key parity between English and Spanish dictionary objects.
 - **`tests/unit/token-storage.test.ts`**:
@@ -341,6 +409,11 @@ All code follows strict TDD: unit tests are written first in red, minimal code i
 - **`tests/integration/auth-flow.test.ts`**:
   - Simulate complete loopback server launch, incoming authorization code, token exchange, and credential persistence.
   - Test cancellation via cancel button and timeout abort after 60 seconds.
+  - Token response granting only email/profile $\rightarrow$ result `DRIVE_SCOPE_MISSING`, no `auth_session.enc` written, welcome state preserved.
+  - Recorded session whose scopes lack Drive $\rightarrow$ purged at startup with `DRIVE_SCOPE_MISSING` and no Drive API call attempted.
+  - Legacy session without recorded scopes plus probe 403 `insufficientPermissions` $\rightarrow$ purged with `DRIVE_SCOPE_MISSING`.
+  - Legacy session without recorded scopes plus successful probe $\rightarrow$ restored as authenticated with `scopes` backfilled on disk.
+  - Legacy session plus probe network error $\rightarrow$ credentials preserved and offline state returned (never purged).
 
 ---
 
@@ -356,6 +429,7 @@ All code follows strict TDD: unit tests are written first in red, minimal code i
 | **US-4** | `FR-9`, `FR-10`, `FR-11`, `EC-3` | `storage-ipc.ts`, `google-client.ts`, `quota-formatter.ts` | `Header.tsx`, `QuotaBar.tsx` (skeleton & fallback) | `tests/unit/quota-formatter.test.ts` |
 | **US-5** | `FR-12`, `FR-13`, `FR-14` | `token-storage.ts`, `auth-ipc.ts` | `DisconnectModal.tsx`, `Header.tsx` | `tests/integration/auth-flow.test.ts` |
 | **US-6** | `FR-15` | `translations.ts` | `LanguageToggle.tsx`, All Views | `tests/unit/translations.test.ts` |
+| **US-7** | `FR-16`, `FR-17`, `FR-18`, `FR-19`, `FR-20`, `EC-7`, `EC-8`, `EC-9`, `EC-10` | `session-scope.ts`, `google-client.ts`, `token-storage.ts`, `auth-ipc.ts`, `shared/types.ts` | `WelcomeScreen.tsx` (Drive-access banner), `shared/i18n/translations.ts` | `tests/unit/session-scope.test.ts`, `tests/integration/auth-flow.test.ts` |
 
 ### 7.2 Inter-Story Dependencies
 These dependencies directly govern the order of implementation in `tasks.md`:
@@ -368,11 +442,14 @@ flowchart TD
     US3["US-3: Silent Startup Restoration & Offline Handling<br/><i>Depends on: US-1</i>"]
     US4["US-4: Display Email, Quota Bar & Skeleton<br/><i>Depends on: US-1, US-3</i>"]
     US5["US-5: Disconnection & Confirmation Modal<br/><i>Depends on: US-1, US-3</i>"]
+    US7["US-7: Drive Access Verification<br/><i>Depends on: US-1, US-3</i>"]
 
     US1 --> US2
     US1 --> US3
     US3 --> US4
     US3 --> US5
+    US1 --> US7
+    US3 --> US7
 ```
 
 - **US-1**: Foundation story. Implements base project tooling, IPC bridges, Google OAuth2 client, dynamic loopback receiver, and encrypted token storage.
@@ -381,3 +458,4 @@ flowchart TD
 - **US-4**: Depends on **US-1** and **US-3**. Implements storage quota querying from Google Drive, quota formatting, skeleton loader, and fallback display.
 - **US-5**: Depends on **US-1** and **US-3**. Implements confirmation modal, credential purging from disk, and session termination.
 - **US-6**: Transversal story (independent). Implements translation dictionary (EN/ES) and language toggle switch across all views and modals.
+- **US-7**: Depends on **US-1** (token exchange) and **US-3** (session restoration). Adds granted-scope parsing, fail-closed Drive scope enforcement at sign-in, recorded scopes on the session file, and the one-time Drive probe that self-heals or purges legacy sessions.

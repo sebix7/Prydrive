@@ -14,12 +14,15 @@ Prydrive requires a frictionless desktop authentication flow using Google Sign-I
 - **US-4:** As an authenticated user, I want to see my connected email address and a visual storage quota bar (used vs. total space) with skeleton loading and graceful error fallback so that I always know which account is active and how much storage remains.
 - **US-5:** As an authenticated user, I want a confirmation dialog when clicking disconnect so that I do not accidentally lose my active session and local credentials.
 - **US-6:** As a user, I want an interactive language toggle between English and Spanish so that I can interact with all interface texts, alerts, and dialogs in my preferred language.
+- **US-7:** As a user, I want Prydrive to confirm that Drive access was actually granted during sign-in (and tell me exactly what to do when it was not) so that I never see a connected account whose folders fail to load with an opaque permission error.
 
 ## Definitions
 - **Loopback Authorization:** Desktop authentication mechanism where the app launches the external system browser and listens on an ephemeral local address to capture the authorization code.
 - **Storage Quota:** The metric representing the user's used cloud storage against their total allocated capacity.
 - **Silent Restoration:** Background session validation on app startup that transitions directly to the authenticated view without user intervention.
 - **Skeleton State:** Visual placeholder layout indicating content loading before remote data is received.
+- **Granted Scopes:** The set of OAuth scopes Google actually returns in the token response, which can be narrower than the requested set when the user unchecks permissions on Google's granular consent screen.
+- **Drive Permission Probe:** A single minimal Drive API call used to confirm that a token can reach Drive when the granted scopes of a stored session are unknown.
 
 ## Functional Requirements
 - **FR-1:** WHEN the user clicks the "Sign in with Google" button on the welcome screen, THE SYSTEM SHALL immediately disable the button to prevent duplicate triggers, launch the default system browser with the authorization URL, and transition the application to an awaiting-authorization state.
@@ -37,6 +40,11 @@ Prydrive requires a frictionless desktop authentication flow using Google Sign-I
 - **FR-13:** WHEN the user confirms sign-out in the confirmation dialog, THE SYSTEM SHALL wipe all stored session credentials from the local machine and transition back to the welcome screen.
 - **FR-14:** IF the user cancels the sign-out confirmation dialog, THEN THE SYSTEM SHALL dismiss the dialog and maintain the active authenticated view.
 - **FR-15:** THE SYSTEM SHALL provide an interactive language control allowing the user to toggle between English (default) and Spanish, dynamically updating all visible interface labels, status alerts, and dialogs.
+- **FR-16:** WHEN the authorization code is successfully exchanged for tokens, THE SYSTEM SHALL read the granted scopes returned by Google and verify that they include `https://www.googleapis.com/auth/drive`.
+- **FR-17:** IF the granted scopes do not include the full Drive scope, THEN THE SYSTEM SHALL discard the obtained tokens, persist no session, abort the transition to the authenticated view, return to the welcome screen, and display an actionable localized message stating that Drive access was not granted and that the user must sign in again keeping the Drive permission checked.
+- **FR-18:** WHEN the application restores a stored session on startup, THE SYSTEM SHALL compare the scopes recorded with that session against the required Drive scope; IF Drive access is missing, THEN THE SYSTEM SHALL purge the stored credentials and present the welcome screen with the actionable message defined in FR-17, without ever displaying a connected/authenticated state for that session.
+- **FR-19:** IF a stored session contains no recorded granted scopes (a session created before scope recording existed), THEN THE SYSTEM SHALL perform a single Drive permission probe before completing the restoration.
+- **FR-20:** WHEN the Drive permission probe of a legacy session fails with HTTP 403 `insufficientPermissions`, THE SYSTEM SHALL purge the stored credentials and present the welcome screen with the actionable message defined in FR-17; WHEN the probe succeeds, THE SYSTEM SHALL record Drive access as granted for that session and continue the normal restoration flow.
 
 ## Non-Functional Requirements
 - **NFR-1 (Security):** Session tokens must strictly be encrypted using the operating system's native credential protection mechanism; plain-text credential persistence on disk is forbidden.
@@ -50,12 +58,18 @@ Prydrive requires a frictionless desktop authentication flow using Google Sign-I
 - **EC-4:** Port binding failure on dynamic loopback address $\rightarrow$ The system automatically attempts to bind to up to 3 alternate dynamic ephemeral ports; if all 3 fail, it aborts the operation with a descriptive firewall/permission message and returns to the welcome screen.
 - **EC-5:** Transient network loss during startup validation $\rightarrow$ System preserves local credentials and alerts the user with a retry button instead of purging the session.
 - **EC-6:** Double-click or rapid clicks on login button $\rightarrow$ Immediate button disablement prevents multiple concurrent local listeners and duplicate browser tabs.
+- **EC-7:** User completes Google consent with email/profile only (Drive checkbox unchecked on the granular consent screen) $\rightarrow$ The exchange succeeds at Google but the app persists no session, returns to the welcome screen, and shows the actionable Drive-access message; the next sign-in attempt launches the consent flow again.
+- **EC-8:** User revokes Drive access from their Google Account permissions page while email/profile access remains granted $\rightarrow$ The next startup detects the missing scope, purges the stored credentials, and asks the user to sign in again.
+- **EC-9:** Existing session created by a previous app version without recorded scopes $\rightarrow$ It is restored through a single Drive permission probe; sessions with working Drive access continue without re-login, sessions without it are purged with the actionable message.
+- **EC-10:** Google returns a token response with a missing or unparsable `scope` field $\rightarrow$ The system treats Drive access as not granted (fail closed) and persists no session.
 
 ## Out of Scope
 - File and folder exploration, listing, uploading, or downloading (deferred to subsequent specs).
 - Multiple simultaneous accounts and account switching (single active Google account supported per installation in this iteration).
 - Manual key pasting or service account file upload (standard browser loopback is the exclusive authentication mechanism).
 - Settings menu and Light/Dark theme switching (deferred to product backlog in `AGENTS.md`).
+- Incremental or optional authorization, a "limited mode" without Drive access, and in-app re-consent that keeps the current session alive (the user must explicitly sign in again).
+- Rendering of Drive operation errors inside the explorer, listing, and download surfaces (Spec 004 and later specs); this change only defines the authentication-layer permission signal.
 
 ## Completion Criteria
 - [ ] Welcome screen renders with "Sign in with Google" button and interactive language toggle (EN/ES).
@@ -65,6 +79,7 @@ Prydrive requires a frictionless desktop authentication flow using Google Sign-I
 - [ ] Authenticated view displays user email and storage quota progress bar (used vs. total space) with skeleton state while loading and fallback if API fails.
 - [ ] Quitting and reopening the app restores the authenticated session silently in the background; offline state preserves credentials with retry option.
 - [ ] Disconnect button triggers confirmation modal; confirming purges credentials and returns to welcome screen, while canceling maintains the session.
+- [ ] Sign-in is rejected without persisting a session when Google does not grant Drive access, and a stored session whose recorded scopes lack Drive access is purged at startup with the actionable message.
 
 ## Open Questions
 None. All ambiguities and parameters were resolved during the feature interview and QA audit.
@@ -114,3 +129,7 @@ None. All ambiguities and parameters were resolved during the feature interview 
     - *Question:* What retry policy should apply if local port binding fails?
     - *Agreement:* Automatically attempt binding on up to 3 alternate dynamic ephemeral ports before displaying a permission error.
     - *Why:* Maximizes connection reliability on machines with constrained or active local ports.
+12. **Drive Scope Verification at Sign-In and Restoration (Change Request):**
+    - *Question / Need:* A sign-in could finish while Google granted only email/profile scopes (Drive checkbox left unchecked on the granular consent screen). The app then persisted the session, showed "Connected", and every Drive call failed with a raw 403 "Insufficient Permission" behind a "Retry" button that could never succeed.
+    - *Agreement:* Read the granted scopes in the token response and require the full Drive scope. If Drive access is missing, discard the tokens, persist nothing, return to the welcome screen, and show a localized actionable message asking the user to sign in again with the Drive permission checked. Record the granted scopes with the session and enforce the same rule on startup, purging the credentials before any connected state is displayed. Sessions stored by previous versions (without recorded scopes) are probed once with a minimal Drive call: working sessions are backfilled and continue, Drive-less ones are purged with the same message.
+    - *Why:* Eliminates the contradictory connected-but-broken state, replaces an opaque provider error with a recovery instruction, and self-heals legacy sessions without forcing a manual re-login for every user.

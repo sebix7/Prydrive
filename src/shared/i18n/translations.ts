@@ -57,6 +57,7 @@ export const translations = {
     error_session_expired: 'Your session has expired or been revoked. Please sign in again.',
     error_login_failed: 'Login failed',
     error_offline_general: 'You are offline. Google Drive features require an active internet connection.',
+    error_drive_scope_missing: 'Prydrive did not receive access to your Google Drive. Sign in again and keep the Drive permission checked on the Google consent screen.',
 
     // Shell - Menu Bar
     menu_options: 'Options',
@@ -245,6 +246,7 @@ export const translations = {
     error_session_expired: 'Tu sesión ha expirado o fue revocada. Inicia sesión nuevamente.',
     error_login_failed: 'Fallo al iniciar sesión',
     error_offline_general: 'Estás sin conexión. Las funciones de Google Drive requieren internet.',
+    error_drive_scope_missing: 'Prydrive no recibió acceso a tu Google Drive. Inicia sesión de nuevo y mantén marcado el permiso de Drive en la pantalla de consentimiento de Google.',
 
     // Shell - Menu Bar
     menu_options: 'Opciones',
