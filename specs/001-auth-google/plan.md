@@ -51,8 +51,8 @@ flowchart TD
 ### Build & Tooling Setup
 - `package.json`: Project manifest defining runtime dependencies (`googleapis`, `lucide-react`, `@radix-ui/react-dialog`, `zod`), dev dependencies (`electron`, `electron-vite`, `vite`, `vitest`, `typescript`, `tailwindcss`, `@types/react`), and npm scripts (`dev`, `build`, `test`, `typecheck`).
 - `electron.vite.config.ts`: Configuration for `electron-vite` bundling Main, Preload, and Renderer.
-- `tsconfig.json`, `tsconfig.node.json`, `tsconfig.web.json`: TypeScript configurations with `strict: true`.
-- `vitest.config.ts`: Test runner configuration with jsdom for UI and node for Main.
+- `tsconfig.json`, `tsconfig.node.json`, `tsconfig.web.json`: TypeScript configurations with `strict: true`; `tsconfig.node.json` covers Main, Preload, Shared, and `.ts` tests, while `tsconfig.web.json` also typechecks the `.tsx` component test with the renderer JSX settings.
+- `vitest.config.ts`: Test runner configuration (Node environment) with alias resolution for shared, main, and renderer modules; includes both `.ts` and `.tsx` test files so component states can be rendered with `react-dom/server`.
 
 ### Shared Contracts (`src/shared/`)
 - `src/shared/types.ts`: Strongly typed domain models: `AuthState`, `UserProfile`, `StorageQuota`, `AuthError`, `LanguageCode` ('en' | 'es'), `IpcResult<T>`, and `AuthSessionData` (now carrying the recorded granted `scopes`).
@@ -89,7 +89,8 @@ flowchart TD
 - `tests/unit/oauth-server.test.ts`: Unit tests verifying loopback server timeout, cancellation, and port retry handling.
 - `tests/unit/session-scope.test.ts`: Pure unit tests for granted-scope parsing (fail-closed on missing/unparsable values) and Drive scope detection (full `auth/drive` only, not `drive.readonly`/`drive.metadata.readonly`).
 - `tests/unit/token-storage.test.ts`: Unit tests validating encryption/decryption flows with mocked safeStorage.
-- `tests/integration/auth-ipc.test.ts`: Integration test verifying full IPC communication cycle for login, restoration, and sign-out.
+- `tests/unit/auth-ui-verification.test.tsx`: Static component tests (no DOM emulation) asserting the Drive-access notice in EN/ES, the quota skeleton/loaded/fallback states, and the awaiting-authorization modal message, countdown, and Cancel control.
+- `tests/integration/auth-flow.test.ts`: Integration test verifying full IPC communication cycle for login, restoration, and sign-out.
 
 ---
 
@@ -378,6 +379,7 @@ Auth-layer error codes consumed by the Renderer: `AUTH_FAILED`, `AUTH_CANCELLED`
 | **Non-Destructive Offline Startup** | Immediate token wipe on startup error | Wiping tokens on network timeouts destroys valid sessions when users launch the app on flights, unstable Wi-Fi, or without connection. Differentiating `invalid_grant` preserves sessions. |
 | **Fail-Closed Scope Verification** | Trusting the requested scope set / trusting that Google granted everything | Google's granular consent lets users uncheck the Drive permission while still granting email/profile, producing a "connected" session where every Drive call fails with a raw 403. Verifying the granted scopes in the token response and refusing to persist a Drive-less session is the only way to guarantee the authenticated view is usable. |
 | **One-Time Probe for Legacy Sessions** | Purging every session without recorded scopes | Forcing a re-login for all existing users is unnecessary churn; a single minimal `files.list` probe distinguishes Drive-capable sessions (backfilled and kept) from Drive-less ones (purged), while never purging on network errors. |
+| **Static Component Rendering with `react-dom/server`** | Adding `jsdom` + Testing Library | NFR-4 only requires presence, stable identifiers, and localized text per UI state. `react-dom/server` is already installed and runs in the existing Node environment, so no new dependency or CI change is needed; interaction logic stays covered by the existing IPC, reducer, and pure-helper tests. |
 | **Vitest for Testing Suite** | Jest | Vitest integrates directly with Vite and ESM configurations with near-instant execution speed and built-in TypeScript support. |
 
 ---
@@ -386,7 +388,7 @@ Auth-layer error codes consumed by the Renderer: `AUTH_FAILED`, `AUTH_CANCELLED`
 
 All code follows strict TDD: unit tests are written first in red, minimal code is written second to turn tests green.
 
-### 6.1 Unit Tests (`npm test`)
+### 6.1 Unit Tests (`pnpm test`)
 - **`tests/unit/quota-formatter.test.ts`**:
   - Test standard usage (e.g. 5 GB of 15 GB $\rightarrow$ 33.3%).
   - Test zero usage (0 B of 15 GB $\rightarrow$ 0%).
@@ -404,6 +406,11 @@ All code follows strict TDD: unit tests are written first in red, minimal code i
 - **`tests/unit/token-storage.test.ts`**:
   - Verify encryption and decryption using mocked `safeStorage`.
   - Verify handling of file corruption and missing files.
+- **`tests/unit/auth-ui-verification.test.tsx`**:
+  - Render `WelcomeScreen` with `noticeKey="error_drive_scope_missing"` for `language="en"` and `language="es"`; assert the `drive-scope-notice` element is present and its text matches the corresponding dictionary value (FR-21, FR-22, EC-11, EC-12).
+  - Render `QuotaBar` in initial load (`isLoading` with no data) $\rightarrow$ `quota-skeleton`; with data $\rightarrow$ `quota-bar`; with data plus `isLoading` $\rightarrow$ still `quota-bar` (no skeleton flash); with an error $\rightarrow$ `quota-error` and a retry control bound to the provided callback (FR-9, FR-10, FR-11, EC-13).
+  - Render `AwaitingAuthModal` with `isOpen` $\rightarrow$ explanatory message, countdown value, and an enabled Cancel control are present (FR-2, EC-14).
+  - Every assertion must be pure static rendering through `react-dom/server`; no session file, IPC bridge, network access, timers, or DOM emulation.
 
 ### 6.2 Integration Tests
 - **`tests/integration/auth-flow.test.ts`**:
@@ -430,6 +437,7 @@ All code follows strict TDD: unit tests are written first in red, minimal code i
 | **US-5** | `FR-12`, `FR-13`, `FR-14` | `token-storage.ts`, `auth-ipc.ts` | `DisconnectModal.tsx`, `Header.tsx` | `tests/integration/auth-flow.test.ts` |
 | **US-6** | `FR-15` | `translations.ts` | `LanguageToggle.tsx`, All Views | `tests/unit/translations.test.ts` |
 | **US-7** | `FR-16`, `FR-17`, `FR-18`, `FR-19`, `FR-20`, `EC-7`, `EC-8`, `EC-9`, `EC-10` | `session-scope.ts`, `google-client.ts`, `token-storage.ts`, `auth-ipc.ts`, `shared/types.ts` | `WelcomeScreen.tsx` (Drive-access banner), `shared/i18n/translations.ts` | `tests/unit/session-scope.test.ts`, `tests/integration/auth-flow.test.ts` |
+| **US-8** | `FR-21`, `FR-22`, `NFR-4`, `EC-11`, `EC-12`, `EC-13`, `EC-14` | `vitest.config.ts` (test include) | `WelcomeScreen.tsx`, `QuotaBar.tsx`, `AwaitingAuthModal.tsx`, `shared/i18n/translations.ts` | `tests/unit/auth-ui-verification.test.tsx` |
 
 ### 7.2 Inter-Story Dependencies
 These dependencies directly govern the order of implementation in `tasks.md`:
@@ -443,6 +451,7 @@ flowchart TD
     US4["US-4: Display Email, Quota Bar & Skeleton<br/><i>Depends on: US-1, US-3</i>"]
     US5["US-5: Disconnection & Confirmation Modal<br/><i>Depends on: US-1, US-3</i>"]
     US7["US-7: Drive Access Verification<br/><i>Depends on: US-1, US-3</i>"]
+    US8["US-8: Automated Auth UI Verification<br/><i>Depends on: US-2, US-4, US-7</i>"]
 
     US1 --> US2
     US1 --> US3
@@ -450,6 +459,9 @@ flowchart TD
     US3 --> US5
     US1 --> US7
     US3 --> US7
+    US2 --> US8
+    US4 --> US8
+    US7 --> US8
 ```
 
 - **US-1**: Foundation story. Implements base project tooling, IPC bridges, Google OAuth2 client, dynamic loopback receiver, and encrypted token storage.
@@ -459,3 +471,4 @@ flowchart TD
 - **US-5**: Depends on **US-1** and **US-3**. Implements confirmation modal, credential purging from disk, and session termination.
 - **US-6**: Transversal story (independent). Implements translation dictionary (EN/ES) and language toggle switch across all views and modals.
 - **US-7**: Depends on **US-1** (token exchange) and **US-3** (session restoration). Adds granted-scope parsing, fail-closed Drive scope enforcement at sign-in, recorded scopes on the session file, and the one-time Drive probe that self-heals or purges legacy sessions.
+- **US-8**: Depends on **US-2** (waiting modal), **US-4** (quota states), and **US-7** (Drive-access notice). Adds static component tests that fail when a covered state stops rendering or stops being localized, using the already-installed `react-dom/server` with no new dependency, no DOM emulation, and no CI change.

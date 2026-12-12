@@ -6,6 +6,7 @@ Prydrive requires a frictionless desktop authentication flow using Google Sign-I
 
 ## Users
 - **Desktop User:** Any individual who wants to securely connect their Google Drive storage to the desktop app without typing credentials inside the application window.
+- **Maintainer:** Wants regressions in the authentication interface to be caught by the automated test suite instead of manual review.
 
 ## User Stories
 - **US-1:** As a user, I want to initiate Google sign-in with a single click so that I can authorize access securely through my default web browser.
@@ -15,6 +16,7 @@ Prydrive requires a frictionless desktop authentication flow using Google Sign-I
 - **US-5:** As an authenticated user, I want a confirmation dialog when clicking disconnect so that I do not accidentally lose my active session and local credentials.
 - **US-6:** As a user, I want an interactive language toggle between English and Spanish so that I can interact with all interface texts, alerts, and dialogs in my preferred language.
 - **US-7:** As a user, I want Prydrive to confirm that Drive access was actually granted during sign-in (and tell me exactly what to do when it was not) so that I never see a connected account whose folders fail to load with an opaque permission error.
+- **US-8:** As a maintainer, I want the Drive-access notice, the storage quota indicators, and the waiting modal to be covered by automated component tests so that a regression in those states is caught by the suite instead of manual review.
 
 ## Definitions
 - **Loopback Authorization:** Desktop authentication mechanism where the app launches the external system browser and listens on an ephemeral local address to capture the authorization code.
@@ -45,11 +47,14 @@ Prydrive requires a frictionless desktop authentication flow using Google Sign-I
 - **FR-18:** WHEN the application restores a stored session on startup, THE SYSTEM SHALL compare the scopes recorded with that session against the required Drive scope; IF Drive access is missing, THEN THE SYSTEM SHALL purge the stored credentials and present the welcome screen with the actionable message defined in FR-17, without ever displaying a connected/authenticated state for that session.
 - **FR-19:** IF a stored session contains no recorded granted scopes (a session created before scope recording existed), THEN THE SYSTEM SHALL perform a single Drive permission probe before completing the restoration.
 - **FR-20:** WHEN the Drive permission probe of a legacy session fails with HTTP 403 `insufficientPermissions`, THE SYSTEM SHALL purge the stored credentials and present the welcome screen with the actionable message defined in FR-17; WHEN the probe succeeds, THE SYSTEM SHALL record Drive access as granted for that session and continue the normal restoration flow.
+- **FR-21:** THE SYSTEM SHALL expose stable, test-addressable identifiers and render each authentication UI state from injected props and state alone, so that the Drive-access notice, the awaiting-authorization modal, and the storage quota area (loading, loaded, and fallback) can be asserted without a live Google session, network access, or Electron IPC.
+- **FR-22:** WHEN the active language changes while the Drive-access notice is visible, THE SYSTEM SHALL re-render that notice in the newly selected language without repeating the failed sign-in attempt and without dismissing the notice.
 
 ## Non-Functional Requirements
 - **NFR-1 (Security):** Session tokens must strictly be encrypted using the operating system's native credential protection mechanism; plain-text credential persistence on disk is forbidden.
 - **NFR-2 (Responsiveness):** Transition from receiving the browser authorization callback to displaying the authenticated view must take less than 2 seconds under standard network conditions.
 - **NFR-3 (Reliability):** The local loopback redirect server must dynamically bind to an available ephemeral port to prevent collisions with existing system services.
+- **NFR-4 (Verifiability):** The authentication UI states listed in FR-21 must be verified by automated component tests that run inside the existing Vitest suite, use only dependencies already declared in the project manifest, and require no CI workflow change. Coverage must include the Drive-access notice in English and Spanish, the quota skeleton, loaded bar, and fallback states, and the awaiting-authorization modal message, enabled Cancel action, and countdown value. A state test must fail if that state stops being rendered or stops being localized.
 
 ## Edge Cases
 - **EC-1:** User closes the browser window or denies permissions on Google's consent page $\rightarrow$ The 60-second automatic timeout or manual "Cancel" button cleanly aborts the wait and restores the welcome screen.
@@ -62,6 +67,10 @@ Prydrive requires a frictionless desktop authentication flow using Google Sign-I
 - **EC-8:** User revokes Drive access from their Google Account permissions page while email/profile access remains granted $\rightarrow$ The next startup detects the missing scope, purges the stored credentials, and asks the user to sign in again.
 - **EC-9:** Existing session created by a previous app version without recorded scopes $\rightarrow$ It is restored through a single Drive permission probe; sessions with working Drive access continue without re-login, sessions without it are purged with the actionable message.
 - **EC-10:** Google returns a token response with a missing or unparsable `scope` field $\rightarrow$ The system treats Drive access as not granted (fail closed) and persists no session.
+- **EC-11:** An automated test renders one of the states in FR-21 using props and mocked callbacks only $\rightarrow$ The state must render without a real session file, Electron IPC, or network access; if the component cannot display the state in that isolation, the state is not verifiable and the requirement fails.
+- **EC-12:** The same Drive-access notice state is rendered once with English and once with Spanish $\rightarrow$ Each rendering shows the localized notice text for its language, the notice remains present in both, and rendering produces no sign-in side effect.
+- **EC-13:** The quota area is rendered with an initial load, with loaded data, and with a failure $\rightarrow$ The initial load shows the skeleton, loaded data shows the usage bar, a refresh with existing data keeps the bar instead of the skeleton, and the failure shows the fallback state with a retry control bound to the provided callback.
+- **EC-14:** The awaiting-authorization modal is rendered with its default configuration $\rightarrow$ The explanatory message, the countdown value, and an enabled Cancel action are present; the 60-second abort remains owned by the Main process rather than the modal.
 
 ## Out of Scope
 - File and folder exploration, listing, uploading, or downloading (deferred to subsequent specs).
@@ -70,6 +79,10 @@ Prydrive requires a frictionless desktop authentication flow using Google Sign-I
 - Settings menu and Light/Dark theme switching (deferred to product backlog in `AGENTS.md`).
 - Incremental or optional authorization, a "limited mode" without Drive access, and in-app re-consent that keeps the current session alive (the user must explicitly sign in again).
 - Rendering of Drive operation errors inside the explorer, listing, and download surfaces (Spec 004 and later specs); this change only defines the authentication-layer permission signal.
+- End-to-end or visual verification of the packaged desktop window (Playwright, screenshot comparison, or manual inspection); this change is limited to component-level tests inside the existing Vitest runner.
+- Coverage for loopback port-binding retries (EC-4) and the 2-second responsiveness target (NFR-2), which remain outside this change.
+- Simulated clicks, timers, or real DOM events; no DOM emulation dependency is added, so interaction logic keeps its existing IPC, reducer, and pure-helper coverage.
+- Production behavior changes beyond the language re-render required by FR-22; the UI states covered by NFR-4 already exist.
 
 ## Completion Criteria
 - [ ] Welcome screen renders with "Sign in with Google" button and interactive language toggle (EN/ES).
@@ -80,6 +93,8 @@ Prydrive requires a frictionless desktop authentication flow using Google Sign-I
 - [ ] Quitting and reopening the app restores the authenticated session silently in the background; offline state preserves credentials with retry option.
 - [ ] Disconnect button triggers confirmation modal; confirming purges credentials and returns to welcome screen, while canceling maintains the session.
 - [ ] Sign-in is rejected without persisting a session when Google does not grant Drive access, and a stored session whose recorded scopes lack Drive access is purged at startup with the actionable message.
+- [ ] The Drive-access notice, the quota area (skeleton, loaded bar, fallback with retry), and the awaiting-authorization modal are covered by automated component tests that fail if the state is removed or left untranslated.
+- [ ] The full test suite and the type check pass with no new dependency and no CI workflow change.
 
 ## Open Questions
 None. All ambiguities and parameters were resolved during the feature interview and QA audit.
@@ -133,3 +148,7 @@ None. All ambiguities and parameters were resolved during the feature interview 
     - *Question / Need:* A sign-in could finish while Google granted only email/profile scopes (Drive checkbox left unchecked on the granular consent screen). The app then persisted the session, showed "Connected", and every Drive call failed with a raw 403 "Insufficient Permission" behind a "Retry" button that could never succeed.
     - *Agreement:* Read the granted scopes in the token response and require the full Drive scope. If Drive access is missing, discard the tokens, persist nothing, return to the welcome screen, and show a localized actionable message asking the user to sign in again with the Drive permission checked. Record the granted scopes with the session and enforce the same rule on startup, purging the credentials before any connected state is displayed. Sessions stored by previous versions (without recorded scopes) are probed once with a minimal Drive call: working sessions are backfilled and continue, Drive-less ones are purged with the same message.
     - *Why:* Eliminates the contradictory connected-but-broken state, replaces an opaque provider error with a recovery instruction, and self-heals legacy sessions without forcing a manual re-login for every user.
+13. **Automated UI Verification for Authentication States (Change Request):**
+    - *Question / Need:* Validating US-7 exposed that the authentication UI states (Drive-access notice, quota skeleton/loaded/fallback, awaiting modal) are only verified by reading source code. There are no component tests, so a deleted notice or an untranslated string would not fail the suite, and the mandatory Playwright pass was unavailable.
+    - *Agreement:* Add component-level tests to the existing Vitest suite with no new dependency and no CI change. The states must render from injected props and mocks, expose stable identifiers, and the Drive-access notice must render localized text for the active language. No DOM emulation dependency is added, so clicks, timers, and events remain covered by the existing IPC, reducer, and pure-helper tests. End-to-end visual verification, EC-4 retry coverage, and NFR-2 timing are explicitly excluded.
+    - *Why:* Restores executable evidence for FR-2, FR-9, FR-10, FR-11, FR-17, and FR-18 while respecting the constitution's stack and testing principles; UI regressions are caught by CI instead of by manual inspection.

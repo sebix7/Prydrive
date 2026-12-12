@@ -18,5 +18,8 @@
     "src/preload/**/*",
     "src/shared/**/*",
     "tests/**/*"
+  ],
+  "exclude": [
+    "tests/**/*.tsx"
   ]
 }
