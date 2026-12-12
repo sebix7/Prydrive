@@ -4,6 +4,8 @@ import type { AuthState, UserProfile, StorageQuota, LanguageCode } from '../../s
 import { getTranslation } from '../../shared/i18n/translations';
 import type { TranslationKey } from '../../shared/i18n/translations';
 import { getTechnicalIndexStrip, SWISS_CONTROL_LAYOUT } from '../../shared/theme';
+import { readStoredLanguage, writeStoredLanguage } from '../../shared/shell-state';
+import { resolveAuthFailure } from '../../shared/auth-notices';
 import { WelcomeScreen } from './components/auth/WelcomeScreen';
 import { AwaitingAuthModal } from './components/auth/AwaitingAuthModal';
 import { DisconnectModal } from './components/auth/DisconnectModal';
@@ -16,22 +18,13 @@ import { useTheme } from './hooks/useTheme';
 
 export const App: React.FC = () => {
   const { theme, setTheme, toggleTheme } = useTheme();
-  const [language, setLanguage] = useState<LanguageCode>(() => {
-    try {
-      const saved = localStorage.getItem('prydrive_lang');
-      return saved === 'es' ? 'es' : 'en';
-    } catch {
-      return 'en';
-    }
-  });
+  const [language, setLanguage] = useState<LanguageCode>(() =>
+    readStoredLanguage(typeof localStorage !== 'undefined' ? localStorage : null)
+  );
 
   const handleLanguageChange = (lang: LanguageCode) => {
     setLanguage(lang);
-    try {
-      localStorage.setItem('prydrive_lang', lang);
-    } catch {
-      // Ignore storage errors
-    }
+    writeStoredLanguage(typeof localStorage !== 'undefined' ? localStorage : null, lang);
   };
 
   const [authState, setAuthState] = useState<AuthState>('restoring_session');
@@ -133,21 +126,19 @@ export const App: React.FC = () => {
           setAuthState('unauthenticated');
         }
       } else {
-        if (result.error?.code === 'NETWORK_OFFLINE') {
-          if (result.data?.profile) {
-            setUserProfile(result.data.profile);
+        const failure = resolveAuthFailure(result.error?.code, 'restore');
+        if (failure) {
+          if (failure.offline) {
+            if (result.data?.profile) {
+              setUserProfile(result.data.profile);
+            }
+          } else {
+            setUserProfile(null);
           }
-          setIsOffline(true);
-          setAuthState('offline');
-          setErrorKey('error_offline_general');
-        } else if (result.error?.code === 'TOKEN_REVOKED') {
-          setUserProfile(null);
-          setAuthState('unauthenticated');
-          setErrorKey('error_session_expired');
-        } else if (result.error?.code === 'DRIVE_SCOPE_MISSING') {
-          setUserProfile(null);
-          setAuthState('unauthenticated');
-          setNoticeKey('error_drive_scope_missing');
+          setIsOffline(failure.offline);
+          setAuthState(failure.authState);
+          setErrorKey(failure.errorKey);
+          setNoticeKey(failure.noticeKey);
         } else {
           setUserProfile(null);
           setAuthState('unauthenticated');
@@ -190,19 +181,13 @@ export const App: React.FC = () => {
         setAuthState('authenticated');
         setIsOffline(false);
       } else {
-        if (result.error?.code === 'AUTH_CANCELLED') {
-          clearError();
-          setAuthState('unauthenticated');
-        } else if (result.error?.code === 'AUTH_TIMEOUT') {
-          setErrorKey('error_auth_timeout');
-          setAuthState('unauthenticated');
-        } else if (result.error?.code === 'NETWORK_OFFLINE') {
-          setIsOffline(true);
-          setAuthState('offline');
-          setErrorKey('error_no_internet');
-        } else if (result.error?.code === 'DRIVE_SCOPE_MISSING') {
-          setNoticeKey('error_drive_scope_missing');
-          setAuthState('unauthenticated');
+        const failure = resolveAuthFailure(result.error?.code, 'sign_in');
+        if (failure) {
+          setUserProfile(null);
+          setIsOffline(failure.offline);
+          setAuthState(failure.authState);
+          setErrorKey(failure.errorKey);
+          setNoticeKey(failure.noticeKey);
         } else {
           setCustomError(result.error?.message || 'Login failed');
           setAuthState('unauthenticated');

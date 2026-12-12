@@ -57,6 +57,8 @@ flowchart TD
 ### Shared Contracts (`src/shared/`)
 - `src/shared/types.ts`: Strongly typed domain models: `AuthState`, `UserProfile`, `StorageQuota`, `AuthError`, `LanguageCode` ('en' | 'es'), `IpcResult<T>`, and `AuthSessionData` (now carrying the recorded granted `scopes`).
 - `src/shared/ipc-channels.ts`: String constants for all IPC channels (`AUTH_LOGIN_INITIATE`, `AUTH_LOGIN_CANCEL`, `AUTH_GET_STATE`, `AUTH_RESTORE_SESSION`, `AUTH_DISCONNECT`, `STORAGE_GET_QUOTA`, `APP_SET_LANGUAGE`).
+- `src/shared/auth-notices.ts`: Pure resolution of authentication failures: `resolveAuthFailure(code, phase)` maps a failure code to its auth state, localized error key, actionable notice key, and offline flag, so every authentication status message is rendered from one mapping (FR-23).
+- `src/shared/shell-state.ts`: Shared shell and layout helpers; gains `LANGUAGE_STORAGE_KEY`, `readStoredLanguage(storage)`, and `writeStoredLanguage(storage, language)` so the language preference is read and persisted through pure, testable functions (FR-15).
 
 ### Preload Bridge (`src/preload/`)
 - `src/preload/index.ts`: Exposes `window.api` using `contextBridge.exposeInMainWorld` with strict typing.
@@ -74,7 +76,7 @@ flowchart TD
 ### Renderer Process (`src/renderer/`)
 - `src/renderer/index.html`: Base HTML template with UTF-8 encoding and viewport configuration.
 - `src/renderer/src/main.tsx`: React DOM mount point.
-- `src/renderer/src/App.tsx`: Root view orchestrator managing `authState`, current user, and error notifications.
+- `src/renderer/src/App.tsx`: Root view orchestrator managing `authState`, current user, and error notifications; delegates failure-to-message resolution to `shared/auth-notices.ts` and language persistence to the shell-state helpers.
 - `src/renderer/src/i18n/translations.ts`: Pure dictionary mapping for English (default) and Spanish strings (re-exports the shared dictionary in `src/shared/i18n/translations.ts`, where the new Drive-access message keys live).
 - `src/renderer/src/components/auth/WelcomeScreen.tsx`: Initial welcome screen rendering the "Sign in with Google" button (with debounce protection) and language toggle; also renders the actionable Drive-access banner when the last attempt was rejected for missing scope.
 - `src/renderer/src/components/auth/AwaitingAuthModal.tsx`: Modal overlay indicating browser authorization in progress with animated loader, explanatory message, and "Cancel" button.
@@ -90,6 +92,8 @@ flowchart TD
 - `tests/unit/session-scope.test.ts`: Pure unit tests for granted-scope parsing (fail-closed on missing/unparsable values) and Drive scope detection (full `auth/drive` only, not `drive.readonly`/`drive.metadata.readonly`).
 - `tests/unit/token-storage.test.ts`: Unit tests validating encryption/decryption flows with mocked safeStorage.
 - `tests/unit/auth-ui-verification.test.tsx`: Static component tests (no DOM emulation) asserting the Drive-access notice in EN/ES, the quota skeleton/loaded/fallback states, and the awaiting-authorization modal message, countdown, and Cancel control.
+- `tests/unit/auth-behavior-verification.test.tsx`: Static component tests plus direct-handler and pure-function tests asserting the connected email, language activation and persistence, the timeout message mapping, and the sub-2-second authenticated render with a stubbed exchange.
+- `tests/unit/oauth-retry.test.ts`: Injected loopback bind failures asserting a third-attempt success and exactly three attempts plus the descriptive error on total failure.
 - `tests/integration/auth-flow.test.ts`: Integration test verifying full IPC communication cycle for login, restoration, and sign-out.
 
 ---
@@ -380,6 +384,8 @@ Auth-layer error codes consumed by the Renderer: `AUTH_FAILED`, `AUTH_CANCELLED`
 | **Fail-Closed Scope Verification** | Trusting the requested scope set / trusting that Google granted everything | Google's granular consent lets users uncheck the Drive permission while still granting email/profile, producing a "connected" session where every Drive call fails with a raw 403. Verifying the granted scopes in the token response and refusing to persist a Drive-less session is the only way to guarantee the authenticated view is usable. |
 | **One-Time Probe for Legacy Sessions** | Purging every session without recorded scopes | Forcing a re-login for all existing users is unnecessary churn; a single minimal `files.list` probe distinguishes Drive-capable sessions (backfilled and kept) from Drive-less ones (purged), while never purging on network errors. |
 | **Static Component Rendering with `react-dom/server`** | Adding `jsdom` + Testing Library | NFR-4 only requires presence, stable identifiers, and localized text per UI state. `react-dom/server` is already installed and runs in the existing Node environment, so no new dependency or CI change is needed; interaction logic stays covered by the existing IPC, reducer, and pure-helper tests. |
+| **Pure Authentication Failure Mapping** | Duplicated `if/else` chains across `checkSession` and `handleSignIn` | Two diverging copies of the same failure rules can drift, and neither can be asserted without a mounted app. One exported `resolveAuthFailure` in `shared/` keeps sign-in and restoration consistent and makes the timeout message renderable without IPC or timers (FR-23). |
+| **Pure Language Preference Helpers** | Reading and writing `localStorage` inline in `App.tsx` | Inline storage access is invisible to the Node test environment. `readStoredLanguage`/`writeStoredLanguage` accept any storage-like object, so the preference flow is asserted with a fake storage without a DOM (FR-15). |
 | **Vitest for Testing Suite** | Jest | Vitest integrates directly with Vite and ESM configurations with near-instant execution speed and built-in TypeScript support. |
 
 ---
@@ -411,6 +417,16 @@ All code follows strict TDD: unit tests are written first in red, minimal code i
   - Render `QuotaBar` in initial load (`isLoading` with no data) $\rightarrow$ `quota-skeleton`; with data $\rightarrow$ `quota-bar`; with data plus `isLoading` $\rightarrow$ still `quota-bar` (no skeleton flash); with an error $\rightarrow$ `quota-error` and a retry control bound to the provided callback (FR-9, FR-10, FR-11, EC-13).
   - Render `AwaitingAuthModal` with `isOpen` $\rightarrow$ explanatory message, countdown value, and an enabled Cancel control are present (FR-2, EC-14).
   - Every assertion must be pure static rendering through `react-dom/server`; no session file, IPC bridge, network access, timers, or DOM emulation.
+- **`tests/unit/auth-behavior-verification.test.tsx`**:
+  - Render `Header` with a loaded profile; assert the connected email appears verbatim inside `user-email` (FR-10, FR-21, EC-19).
+  - Invoke `LanguageToggle` directly and trigger the exported option handlers; assert `onLanguageChange('es')` / `('en')` and the matching `aria-pressed` state, then render `WelcomeScreen` with the Drive notice active after the change so the notice stays visible and localized (FR-15, FR-22, EC-15).
+  - Exercise `readStoredLanguage`/`writeStoredLanguage` with a fake storage object; assert `'es'` round-trips and unknown values fall back to `'en'` under `LANGUAGE_STORAGE_KEY` (FR-15, EC-15).
+  - Pass `AUTH_TIMEOUT` (and the other known failure codes) through `resolveAuthFailure`; assert the returned auth state, error key, notice key, and offline flag, and render the localized timeout message in EN and ES (FR-4, FR-23, EC-18).
+  - Resolve a stubbed exchange, render the authenticated `Header`, and assert with `performance.now()` that the application-side render completes under 2000 ms, documenting that real provider latency is excluded (NFR-2, EC-17).
+  - No DOM emulation, IPC bridge, network call, real timer, or session file in any assertion.
+- **`tests/unit/oauth-retry.test.ts`**:
+  - Inject two failing `http.createServer` bindings followed by a successful one, then three failures; assert the listener starts on the third attempt without an error and that total failure makes exactly three attempts with the descriptive message (EC-4, EC-16).
+  - The Main-process module stays in the Node TypeScript project; the renderer `.tsx` suite never imports it.
 
 ### 6.2 Integration Tests
 - **`tests/integration/auth-flow.test.ts`**:
@@ -438,6 +454,7 @@ All code follows strict TDD: unit tests are written first in red, minimal code i
 | **US-6** | `FR-15` | `translations.ts` | `LanguageToggle.tsx`, All Views | `tests/unit/translations.test.ts` |
 | **US-7** | `FR-16`, `FR-17`, `FR-18`, `FR-19`, `FR-20`, `EC-7`, `EC-8`, `EC-9`, `EC-10` | `session-scope.ts`, `google-client.ts`, `token-storage.ts`, `auth-ipc.ts`, `shared/types.ts` | `WelcomeScreen.tsx` (Drive-access banner), `shared/i18n/translations.ts` | `tests/unit/session-scope.test.ts`, `tests/integration/auth-flow.test.ts` |
 | **US-8** | `FR-21`, `FR-22`, `NFR-4`, `EC-11`, `EC-12`, `EC-13`, `EC-14` | `vitest.config.ts` (test include) | `WelcomeScreen.tsx`, `QuotaBar.tsx`, `AwaitingAuthModal.tsx`, `shared/i18n/translations.ts` | `tests/unit/auth-ui-verification.test.tsx` |
+| **US-9** | `FR-4`, `FR-10`, `FR-15`, `FR-21`, `FR-23`, `NFR-2`, `NFR-5`, `EC-4`, `EC-15`, `EC-16`, `EC-17`, `EC-18`, `EC-19` | `auth-notices.ts`, `shell-state.ts`, `oauth-server.ts` (retry) | `Header.tsx`, `LanguageToggle.tsx`, `App.tsx` | `tests/unit/auth-behavior-verification.test.tsx`, `tests/unit/oauth-retry.test.ts` |
 
 ### 7.2 Inter-Story Dependencies
 These dependencies directly govern the order of implementation in `tasks.md`:
@@ -452,6 +469,7 @@ flowchart TD
     US5["US-5: Disconnection & Confirmation Modal<br/><i>Depends on: US-1, US-3</i>"]
     US7["US-7: Drive Access Verification<br/><i>Depends on: US-1, US-3</i>"]
     US8["US-8: Automated Auth UI Verification<br/><i>Depends on: US-2, US-4, US-7</i>"]
+    US9["US-9: Extended Auth Behavior Verification<br/><i>Depends on: US-1, US-2, US-4, US-6, US-8</i>"]
 
     US1 --> US2
     US1 --> US3
@@ -462,6 +480,11 @@ flowchart TD
     US2 --> US8
     US4 --> US8
     US7 --> US8
+    US1 --> US9
+    US2 --> US9
+    US4 --> US9
+    US6 --> US9
+    US8 --> US9
 ```
 
 - **US-1**: Foundation story. Implements base project tooling, IPC bridges, Google OAuth2 client, dynamic loopback receiver, and encrypted token storage.
@@ -472,3 +495,4 @@ flowchart TD
 - **US-6**: Transversal story (independent). Implements translation dictionary (EN/ES) and language toggle switch across all views and modals.
 - **US-7**: Depends on **US-1** (token exchange) and **US-3** (session restoration). Adds granted-scope parsing, fail-closed Drive scope enforcement at sign-in, recorded scopes on the session file, and the one-time Drive probe that self-heals or purges legacy sessions.
 - **US-8**: Depends on **US-2** (waiting modal), **US-4** (quota states), and **US-7** (Drive-access notice). Adds static component tests that fail when a covered state stops rendering or stops being localized, using the already-installed `react-dom/server` with no new dependency, no DOM emulation, and no CI change.
+- **US-9**: Depends on **US-1** (loopback retry), **US-2** (timeout), **US-4** (header email), **US-6** (language toggle), and **US-8** (test harness). Extracts the failure-to-message rules into `shared/auth-notices.ts` and the language preference into pure shell-state helpers, then adds deterministic tests for the connected email, language activation and persistence, the localized timeout message, the three-attempt port retry, and the application-side authenticated render under the 2-second bound, with no new dependency and no DOM emulation.

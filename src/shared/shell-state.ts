@@ -554,3 +554,41 @@ export function reducePanelToggleWithMutualExclusion(
 
 
 
+
+/** Storage key holding the active interface language. */
+export const LANGUAGE_STORAGE_KEY = 'prydrive_lang';
+
+export interface LanguageStorageReader {
+  getItem(key: string): string | null;
+}
+
+export interface LanguageStorageWriter {
+  setItem(key: string, value: string): void;
+}
+
+/**
+ * Reads the persisted interface language (FR-15).
+ * Unknown values, unavailable storage, or storage errors fall back to English.
+ */
+export function readStoredLanguage(storage?: LanguageStorageReader | null): LanguageCode {
+  try {
+    return storage?.getItem(LANGUAGE_STORAGE_KEY) === 'es' ? 'es' : 'en';
+  } catch {
+    return 'en';
+  }
+}
+
+/**
+ * Persists the selected interface language (FR-15).
+ * Storage failures are swallowed so a blocked localStorage never breaks the UI.
+ */
+export function writeStoredLanguage(
+  storage: LanguageStorageWriter | null | undefined,
+  language: LanguageCode
+): void {
+  try {
+    storage?.setItem(LANGUAGE_STORAGE_KEY, language);
+  } catch {
+    // Ignore storage errors.
+  }
+}
