@@ -18,6 +18,7 @@
     "src/preload/index.d.ts",
     "src/shared/**/*",
     "tests/unit/auth-ui-verification.test.tsx",
-    "tests/unit/auth-behavior-verification.test.tsx"
+    "tests/unit/auth-behavior-verification.test.tsx",
+    "tests/unit/sign-in-admission.test.tsx"
   ]
 }

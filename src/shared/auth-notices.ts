@@ -62,3 +62,14 @@ export function resolveAuthFailure(
       return null;
   }
 }
+
+/**
+ * Click-time connectivity precheck for the sign-in control (FR-24, EC-22).
+ *
+ * Returns `null` when the attempt may proceed, or the offline resolution
+ * (offline state plus the localized no-internet message) when it must be
+ * blocked before any authorization launch is requested.
+ */
+export function resolveSignInPrecheck(isOnline: boolean): AuthFailureResolution | null {
+  return isOnline ? null : resolveAuthFailure('NETWORK_OFFLINE', 'sign_in');
+}

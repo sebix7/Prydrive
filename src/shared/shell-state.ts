@@ -555,6 +555,23 @@ export function reducePanelToggleWithMutualExclusion(
 
 
 
+export interface SignInAdmissionState {
+  /** The parent has disabled sign-in (for example while authorization is awaited). */
+  disabled: boolean;
+  /** A previous activation is still being processed. */
+  isClicking: boolean;
+}
+
+/**
+ * Single admission predicate for the sign-in control (FR-24, EC-20, EC-21).
+ *
+ * Admits exactly one activation: the control must be enabled and no previous
+ * activation may still be in flight.
+ */
+export function canStartSignIn({ disabled, isClicking }: SignInAdmissionState): boolean {
+  return !disabled && !isClicking;
+}
+
 /** Storage key holding the active interface language. */
 export const LANGUAGE_STORAGE_KEY = 'prydrive_lang';
 

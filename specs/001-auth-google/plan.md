@@ -57,8 +57,8 @@ flowchart TD
 ### Shared Contracts (`src/shared/`)
 - `src/shared/types.ts`: Strongly typed domain models: `AuthState`, `UserProfile`, `StorageQuota`, `AuthError`, `LanguageCode` ('en' | 'es'), `IpcResult<T>`, and `AuthSessionData` (now carrying the recorded granted `scopes`).
 - `src/shared/ipc-channels.ts`: String constants for all IPC channels (`AUTH_LOGIN_INITIATE`, `AUTH_LOGIN_CANCEL`, `AUTH_GET_STATE`, `AUTH_RESTORE_SESSION`, `AUTH_DISCONNECT`, `STORAGE_GET_QUOTA`, `APP_SET_LANGUAGE`).
-- `src/shared/auth-notices.ts`: Pure resolution of authentication failures: `resolveAuthFailure(code, phase)` maps a failure code to its auth state, localized error key, actionable notice key, and offline flag, so every authentication status message is rendered from one mapping (FR-23).
-- `src/shared/shell-state.ts`: Shared shell and layout helpers; gains `LANGUAGE_STORAGE_KEY`, `readStoredLanguage(storage)`, and `writeStoredLanguage(storage, language)` so the language preference is read and persisted through pure, testable functions (FR-15).
+- `src/shared/auth-notices.ts`: Pure resolution of authentication failures: `resolveAuthFailure(code, phase)` maps a failure code to its auth state, localized error key, actionable notice key, and offline flag, so every authentication status message is rendered from one mapping (FR-23); `resolveSignInPrecheck(isOnline)` reuses that mapping to block an offline attempt before any launch (FR-24, EC-22).
+- `src/shared/shell-state.ts`: Shared shell and layout helpers; gains `LANGUAGE_STORAGE_KEY`, `readStoredLanguage(storage)`, and `writeStoredLanguage(storage, language)` so the language preference is read and persisted through pure, testable functions (FR-15), plus `canStartSignIn({ disabled, isClicking })` as the single admission predicate for the sign-in control (FR-24, EC-20, EC-21).
 
 ### Preload Bridge (`src/preload/`)
 - `src/preload/index.ts`: Exposes `window.api` using `contextBridge.exposeInMainWorld` with strict typing.
@@ -76,9 +76,9 @@ flowchart TD
 ### Renderer Process (`src/renderer/`)
 - `src/renderer/index.html`: Base HTML template with UTF-8 encoding and viewport configuration.
 - `src/renderer/src/main.tsx`: React DOM mount point.
-- `src/renderer/src/App.tsx`: Root view orchestrator managing `authState`, current user, and error notifications; delegates failure-to-message resolution to `shared/auth-notices.ts` and language persistence to the shell-state helpers.
+- `src/renderer/src/App.tsx`: Root view orchestrator managing `authState`, current user, and error notifications; delegates failure-to-message resolution to `shared/auth-notices.ts`, the click-time connectivity precheck to `resolveSignInPrecheck`, and language persistence to the shell-state helpers.
 - `src/renderer/src/i18n/translations.ts`: Pure dictionary mapping for English (default) and Spanish strings (re-exports the shared dictionary in `src/shared/i18n/translations.ts`, where the new Drive-access message keys live).
-- `src/renderer/src/components/auth/WelcomeScreen.tsx`: Initial welcome screen rendering the "Sign in with Google" button (with debounce protection) and language toggle; also renders the actionable Drive-access banner when the last attempt was rejected for missing scope.
+- `src/renderer/src/components/auth/WelcomeScreen.tsx`: Initial welcome screen rendering the "Sign in with Google" button (with debounce protection driven by `canStartSignIn`) and language toggle; also renders the actionable Drive-access banner when the last attempt was rejected for missing scope.
 - `src/renderer/src/components/auth/AwaitingAuthModal.tsx`: Modal overlay indicating browser authorization in progress with animated loader, explanatory message, and "Cancel" button.
 - `src/renderer/src/components/auth/DisconnectModal.tsx`: Confirmation dialog preventing accidental account disconnections.
 - `src/renderer/src/components/layout/Header.tsx`: Minimalist header displaying active email, storage quota bar, language switch, and disconnect action.
@@ -94,6 +94,7 @@ flowchart TD
 - `tests/unit/auth-ui-verification.test.tsx`: Static component tests (no DOM emulation) asserting the Drive-access notice in EN/ES, the quota skeleton/loaded/fallback states, and the awaiting-authorization modal message, countdown, and Cancel control.
 - `tests/unit/auth-behavior-verification.test.tsx`: Static component tests plus direct-handler and pure-function tests asserting the connected email, language activation and persistence, the timeout message mapping, and the sub-2-second authenticated render with a stubbed exchange.
 - `tests/unit/oauth-retry.test.ts`: Injected loopback bind failures asserting a third-attempt success and exactly three attempts plus the descriptive error on total failure.
+- `tests/unit/sign-in-admission.test.tsx`: Static render of the sign-in control in idle and in-flight states plus pure admission/precheck tests asserting duplicate rejection, offline blocking with the localized message, and the full app-side chain under the NFR-2 bound.
 - `tests/integration/auth-flow.test.ts`: Integration test verifying full IPC communication cycle for login, restoration, and sign-out.
 
 ---
@@ -386,6 +387,7 @@ Auth-layer error codes consumed by the Renderer: `AUTH_FAILED`, `AUTH_CANCELLED`
 | **Static Component Rendering with `react-dom/server`** | Adding `jsdom` + Testing Library | NFR-4 only requires presence, stable identifiers, and localized text per UI state. `react-dom/server` is already installed and runs in the existing Node environment, so no new dependency or CI change is needed; interaction logic stays covered by the existing IPC, reducer, and pure-helper tests. |
 | **Pure Authentication Failure Mapping** | Duplicated `if/else` chains across `checkSession` and `handleSignIn` | Two diverging copies of the same failure rules can drift, and neither can be asserted without a mounted app. One exported `resolveAuthFailure` in `shared/` keeps sign-in and restoration consistent and makes the timeout message renderable without IPC or timers (FR-23). |
 | **Pure Language Preference Helpers** | Reading and writing `localStorage` inline in `App.tsx` | Inline storage access is invisible to the Node test environment. `readStoredLanguage`/`writeStoredLanguage` accept any storage-like object, so the preference flow is asserted with a fake storage without a DOM (FR-15). |
+| **Pure Pre-Sign-In Admission** | Relying on component-local `isClicking` state and `navigator.onLine` inside the click handler | Local state and browser globals cannot be observed without a DOM. `canStartSignIn` and `resolveSignInPrecheck` make the duplicate-click, in-flight, and offline rules assertable with plain props and booleans, while the component keeps its current behavior (FR-24, NFR-6). |
 | **Vitest for Testing Suite** | Jest | Vitest integrates directly with Vite and ESM configurations with near-instant execution speed and built-in TypeScript support. |
 
 ---
@@ -427,6 +429,11 @@ All code follows strict TDD: unit tests are written first in red, minimal code i
 - **`tests/unit/oauth-retry.test.ts`**:
   - Inject two failing `http.createServer` bindings followed by a successful one, then three failures; assert the listener starts on the third attempt without an error and that total failure makes exactly three attempts with the descriptive message (EC-4, EC-16).
   - The Main-process module stays in the Node TypeScript project; the renderer `.tsx` suite never imports it.
+- **`tests/unit/sign-in-admission.test.tsx`**:
+  - Render `WelcomeScreen` idle (enabled) and while the flow is in flight (`disabled` prop); assert the sign-in button has no disabled attribute in the first case and the disabled attribute in the second (FR-1, FR-24, EC-20).
+  - Evaluate `canStartSignIn` for idle, disabled, and in-flight combinations; assert the first activation is admitted and a second in-flight activation is rejected (EC-20, EC-21).
+  - Evaluate `resolveSignInPrecheck(true)` $\rightarrow$ `null`, and `resolveSignInPrecheck(false)` $\rightarrow$ offline state plus `error_no_internet`; render that key in EN and ES to confirm the localized no-internet message (EC-2, EC-22).
+  - Measure the full application-side chain with a stubbed token response: resolution → authenticated state → authenticated `Header` render, asserting `performance.now()` stays under 2000 ms and documenting that provider latency and consent-screen time are excluded (NFR-2, NFR-6, EC-23).
 
 ### 6.2 Integration Tests
 - **`tests/integration/auth-flow.test.ts`**:
@@ -455,6 +462,7 @@ All code follows strict TDD: unit tests are written first in red, minimal code i
 | **US-7** | `FR-16`, `FR-17`, `FR-18`, `FR-19`, `FR-20`, `EC-7`, `EC-8`, `EC-9`, `EC-10` | `session-scope.ts`, `google-client.ts`, `token-storage.ts`, `auth-ipc.ts`, `shared/types.ts` | `WelcomeScreen.tsx` (Drive-access banner), `shared/i18n/translations.ts` | `tests/unit/session-scope.test.ts`, `tests/integration/auth-flow.test.ts` |
 | **US-8** | `FR-21`, `FR-22`, `NFR-4`, `EC-11`, `EC-12`, `EC-13`, `EC-14` | `vitest.config.ts` (test include) | `WelcomeScreen.tsx`, `QuotaBar.tsx`, `AwaitingAuthModal.tsx`, `shared/i18n/translations.ts` | `tests/unit/auth-ui-verification.test.tsx` |
 | **US-9** | `FR-4`, `FR-10`, `FR-15`, `FR-21`, `FR-23`, `NFR-2`, `NFR-5`, `EC-4`, `EC-15`, `EC-16`, `EC-17`, `EC-18`, `EC-19` | `auth-notices.ts`, `shell-state.ts`, `oauth-server.ts` (retry) | `Header.tsx`, `LanguageToggle.tsx`, `App.tsx` | `tests/unit/auth-behavior-verification.test.tsx`, `tests/unit/oauth-retry.test.ts` |
+| **US-10** | `FR-1`, `FR-24`, `NFR-2`, `NFR-6`, `EC-2`, `EC-20`, `EC-21`, `EC-22`, `EC-23` | `auth-notices.ts` (precheck), `shell-state.ts` (admission) | `WelcomeScreen.tsx`, `App.tsx` | `tests/unit/sign-in-admission.test.tsx` |
 
 ### 7.2 Inter-Story Dependencies
 These dependencies directly govern the order of implementation in `tasks.md`:
@@ -470,6 +478,7 @@ flowchart TD
     US7["US-7: Drive Access Verification<br/><i>Depends on: US-1, US-3</i>"]
     US8["US-8: Automated Auth UI Verification<br/><i>Depends on: US-2, US-4, US-7</i>"]
     US9["US-9: Extended Auth Behavior Verification<br/><i>Depends on: US-1, US-2, US-4, US-6, US-8</i>"]
+    US10["US-10: Pre-Sign-In &amp; Responsiveness Verification<br/><i>Depends on: US-1, US-2, US-8, US-9</i>"]
 
     US1 --> US2
     US1 --> US3
@@ -485,6 +494,10 @@ flowchart TD
     US4 --> US9
     US6 --> US9
     US8 --> US9
+    US1 --> US10
+    US2 --> US10
+    US8 --> US10
+    US9 --> US10
 ```
 
 - **US-1**: Foundation story. Implements base project tooling, IPC bridges, Google OAuth2 client, dynamic loopback receiver, and encrypted token storage.
@@ -496,3 +509,4 @@ flowchart TD
 - **US-7**: Depends on **US-1** (token exchange) and **US-3** (session restoration). Adds granted-scope parsing, fail-closed Drive scope enforcement at sign-in, recorded scopes on the session file, and the one-time Drive probe that self-heals or purges legacy sessions.
 - **US-8**: Depends on **US-2** (waiting modal), **US-4** (quota states), and **US-7** (Drive-access notice). Adds static component tests that fail when a covered state stops rendering or stops being localized, using the already-installed `react-dom/server` with no new dependency, no DOM emulation, and no CI change.
 - **US-9**: Depends on **US-1** (loopback retry), **US-2** (timeout), **US-4** (header email), **US-6** (language toggle), and **US-8** (test harness). Extracts the failure-to-message rules into `shared/auth-notices.ts` and the language preference into pure shell-state helpers, then adds deterministic tests for the connected email, language activation and persistence, the localized timeout message, the three-attempt port retry, and the application-side authenticated render under the 2-second bound, with no new dependency and no DOM emulation.
+- **US-10**: Depends on **US-1** (sign-in flow), **US-2** (waiting state), **US-8** (test harness), and **US-9** (failure mapping). Extracts the pre-sign-in admission predicate and the click-time connectivity precheck into pure shared helpers, then asserts the disabled rendering, duplicate-click rejection, localized offline message, and the full application-side chain under the redefined NFR-2 bound, with no new dependency and no visual tooling.

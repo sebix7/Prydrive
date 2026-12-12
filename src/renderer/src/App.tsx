@@ -5,7 +5,7 @@ import { getTranslation } from '../../shared/i18n/translations';
 import type { TranslationKey } from '../../shared/i18n/translations';
 import { getTechnicalIndexStrip, SWISS_CONTROL_LAYOUT } from '../../shared/theme';
 import { readStoredLanguage, writeStoredLanguage } from '../../shared/shell-state';
-import { resolveAuthFailure } from '../../shared/auth-notices';
+import { resolveAuthFailure, resolveSignInPrecheck } from '../../shared/auth-notices';
 import { WelcomeScreen } from './components/auth/WelcomeScreen';
 import { AwaitingAuthModal } from './components/auth/AwaitingAuthModal';
 import { DisconnectModal } from './components/auth/DisconnectModal';
@@ -160,10 +160,13 @@ export const App: React.FC = () => {
   }, [authState]);
 
   const handleSignIn = async () => {
-    if (!navigator.onLine) {
-      setIsOffline(true);
-      setAuthState('offline');
-      setErrorKey('error_no_internet');
+    const precheck = resolveSignInPrecheck(
+      typeof navigator === 'undefined' || navigator.onLine
+    );
+    if (precheck) {
+      setIsOffline(precheck.offline);
+      setAuthState(precheck.authState);
+      setErrorKey(precheck.errorKey);
       return;
     }
 

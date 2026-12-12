@@ -15,6 +15,7 @@ import {
   APP_VERSION,
   UPCOMING_PROVIDERS,
   type UpcomingProviderDefinition,
+  canStartSignIn,
   isWelcomeCompactHeight,
   suppressDisabledEvent
 } from '../../../../shared/shell-state';
@@ -50,7 +51,7 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
   const [isClicking, setIsClicking] = useState(false);
 
   const handleClick = async () => {
-    if (isClicking || disabled) return;
+    if (!canStartSignIn({ disabled, isClicking })) return;
     setIsClicking(true);
     try {
       await onSignIn();
@@ -59,7 +60,7 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
     }
   };
 
-  const isButtonDisabled = disabled || isClicking;
+  const isButtonDisabled = !canStartSignIn({ disabled, isClicking });
   const strip = getTechnicalIndexStrip('welcome', APP_VERSION);
 
   const [isCompact, setIsCompact] = useState<boolean>(() => {
