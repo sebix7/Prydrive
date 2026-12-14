@@ -7,7 +7,7 @@
     { "type": "docs", "section": "Documentation" },
     { "type": "chore", "hidden": true },
     { "type": "style", "hidden": true },
-    { "type": "test", "hidden": true }
+    { "type": "test", "section": "Tests" }
   ],
   "commitUrlFormat": "https://github.com/sebix7/Prydrive/commit/{{hash}}",
   "compareUrlFormat": "https://github.com/sebix7/Prydrive/compare/{{previousTag}}...{{currentTag}}"
