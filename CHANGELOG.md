@@ -2,6 +2,20 @@
 
 All notable changes to this project will be documented in this file. See [commit-and-tag-version](https://github.com/absolute-version/commit-and-tag-version) for commit guidelines.
 
+## [0.12.0](https://github.com/sebix7/Prydrive/compare/v0.11.3...v0.12.0) (2026-12-14)
+
+
+### Documentation
+
+* **memory:** record pnpm argument separator pitfall ([0691bd7](https://github.com/sebix7/Prydrive/commit/0691bd77a743d719bbcf03e57668b2593797460d))
+
+
+### Tests
+
+* **auth:** cover drive notice, quota states, and waiting modal ([4f6ab68](https://github.com/sebix7/Prydrive/commit/4f6ab685663972e2f60a20a41c4aeed7f9f3e5bd))
+* **auth:** cover email, language, timeout, retry, and timing ([73491b3](https://github.com/sebix7/Prydrive/commit/73491b3d375291a5c22372dec89e67d19a648896))
+* **auth:** verify pre-sign-in admission and response timing ([da5c67e](https://github.com/sebix7/Prydrive/commit/da5c67eb7dbf569dd2e48cf6cf10df7a73b56829))
+
 ## [0.11.3](https://github.com/sebix7/Prydrive/compare/v0.11.2...v0.11.3) (2026-12-12)
 
 
