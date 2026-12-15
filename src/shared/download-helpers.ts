@@ -1,5 +1,6 @@
 import type {
   DownloadTransferItem,
+  TransferStatus,
   WorkspaceExportOption
 } from './types';
 
@@ -241,7 +242,128 @@ export interface PartitionedTransfers {
 }
 
 /**
- * Separates transfer entries into logical queue sections for DownloadQueueModal (FR-7.2).
+ * True when the status is terminal, meaning the entry belongs to download history
+ * and is removed by the Clear History Action (Spec 014 FR-12).
+ */
+export function isTerminalTransferStatus(status: TransferStatus): boolean {
+  return status === 'completed' || status === 'failed' || status === 'cancelled';
+}
+
+/**
+ * Resolves the ordering key of an entry: the Terminal Timestamp, its creation
+ * time as a fallback, or null when neither exists (Spec 014 FR-8, FR-26).
+ */
+export function resolveTerminalTimestamp(item: DownloadTransferItem): number | null {
+  if (typeof item.terminalAt === 'number' && Number.isFinite(item.terminalAt)) {
+    return item.terminalAt;
+  }
+  if (typeof item.createdAt === 'number' && Number.isFinite(item.createdAt)) {
+    return item.createdAt;
+  }
+  return null;
+}
+
+/**
+ * Active Group order: downloading entries first, then queued entries keeping
+ * their queue order (Spec 014 FR-4). Stable and non-mutating.
+ */
+export function sortActiveGroup(entries: DownloadTransferItem[]): DownloadTransferItem[] {
+  const downloading = entries.filter((entry) => entry.status === 'downloading');
+  const queued = entries.filter((entry) => entry.status === 'queued');
+  return [...downloading, ...queued];
+}
+
+/**
+ * Terminal order: most recent first, nulls last, ties broken by creation time
+ * and finally by original array position so the order is total and stable
+ * (Spec 014 FR-5..FR-8, EC-1, EC-16, EC-17).
+ */
+export function sortByTerminalTimestampDesc(
+  entries: DownloadTransferItem[]
+): DownloadTransferItem[] {
+  const position = new Map<string, number>();
+  entries.forEach((entry, index) => position.set(entry.id, index));
+
+  return [...entries].sort((a, b) => {
+    const aTime = resolveTerminalTimestamp(a);
+    const bTime = resolveTerminalTimestamp(b);
+
+    if (aTime === null && bTime === null) {
+      return (position.get(b.id) ?? 0) - (position.get(a.id) ?? 0);
+    }
+    if (aTime === null) {
+      return 1;
+    }
+    if (bTime === null) {
+      return -1;
+    }
+    if (aTime !== bTime) {
+      return bTime - aTime;
+    }
+
+    const aCreated = typeof a.createdAt === 'number' ? a.createdAt : -Infinity;
+    const bCreated = typeof b.createdAt === 'number' ? b.createdAt : -Infinity;
+    if (aCreated !== bCreated) {
+      return bCreated - aCreated;
+    }
+
+    return (position.get(b.id) ?? 0) - (position.get(a.id) ?? 0);
+  });
+}
+
+/**
+ * True when another entry for the same Drive item is downloading or queued,
+ * which forbids retrying the target (Spec 014 FR-11, EC-14).
+ */
+export function isRetryBlockedByActiveDuplicate(
+  transfers: DownloadTransferItem[],
+  target: DownloadTransferItem
+): boolean {
+  return transfers.some(
+    (entry) =>
+      entry.id !== target.id &&
+      entry.driveItemId === target.driveItemId &&
+      (entry.status === 'downloading' || entry.status === 'queued')
+  );
+}
+
+function pad(value: number, length = 2): string {
+  return String(value).padStart(length, '0');
+}
+
+/**
+ * Local 24-hour HH:MM:SS, prefixed with YYYY-MM-DD when the instant falls on a
+ * different local calendar day than `now`. Empty string for a missing or
+ * non-finite timestamp (Spec 014 FR-21).
+ */
+export function formatTerminalTimestamp(
+  timestamp: number | null | undefined,
+  now: number = Date.now()
+): string {
+  if (typeof timestamp !== 'number' || !Number.isFinite(timestamp)) {
+    return '';
+  }
+
+  const date = new Date(timestamp);
+  const current = new Date(now);
+  const time = `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
+
+  const sameDay =
+    date.getFullYear() === current.getFullYear() &&
+    date.getMonth() === current.getMonth() &&
+    date.getDate() === current.getDate();
+
+  if (sameDay) {
+    return time;
+  }
+
+  const day = `${pad(date.getFullYear(), 4)}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+  return `${day} ${time}`;
+}
+
+/**
+ * Separates transfer entries into logical queue sections for DownloadQueueModal,
+ * ordering each section deterministically (Spec 014 FR-3..FR-8).
  */
 export function partitionTransfersByStatus(
   transfers: DownloadTransferItem[]
@@ -269,13 +391,13 @@ export function partitionTransfersByStatus(
   }
 
   return {
-    inFlight,
-    failed,
-    cancelled,
-    finished,
+    inFlight: sortActiveGroup(inFlight),
+    failed: sortByTerminalTimestampDesc(failed),
+    cancelled: sortByTerminalTimestampDesc(cancelled),
+    finished: sortByTerminalTimestampDesc(finished),
     activeCount: inFlight.length,
     completedCount,
-    hasClearable: finished.length > 0 || cancelled.length > 0
+    hasClearable: failed.length + cancelled.length + finished.length > 0
   };
 }
 

@@ -365,8 +365,8 @@ describe('Download Action Button & Row Clearance Flow (Spec 012 US-1 / T1 / FR-1
       expect(getTranslation('es', 'transfers_retry')).toBe('Reintentar');
       expect(getTranslation('en', 'transfers_open_folder')).toBe('Show in folder');
       expect(getTranslation('es', 'transfers_open_folder')).toBe('Mostrar en carpeta');
-      expect(getTranslation('en', 'transfers_clear_completed')).toBe('Clear completed');
-      expect(getTranslation('es', 'transfers_clear_completed')).toBe('Limpiar completados');
+      expect(getTranslation('en', 'transfers_clear_history')).toBe('Clear history');
+      expect(getTranslation('es', 'transfers_clear_history')).toBe('Limpiar historial');
     });
 
     it('should mount DownloadQueueModal in AppShell wired to DownloadContext (FR-7, FR-8)', () => {
@@ -702,6 +702,98 @@ describe('Download Action Button & Row Clearance Flow (Spec 012 US-1 / T1 / FR-1
       expect(getTranslation('es', 'settings_queue_hint')).toBe(
         'Las descargas que ya están en cola se moverán a esta carpeta. La descarga en curso termina en su carpeta anterior.'
       );
+    });
+  });
+
+  describe('Download History Access, Ordering & Clear (Spec 014 US-1 / T1 / FR-1, FR-2, FR-3, FR-9, FR-12, FR-16, FR-21, FR-22)', () => {
+    const menuBarSource = readFileSync(
+      resolve(__dirname, '../../src/renderer/src/components/shell/MenuBar.tsx'),
+      'utf-8'
+    );
+    const appShellSource = readFileSync(
+      resolve(__dirname, '../../src/renderer/src/components/shell/AppShell.tsx'),
+      'utf-8'
+    );
+    const queueModalSource = readFileSync(
+      resolve(__dirname, '../../src/renderer/src/components/transfer/DownloadQueueModal.tsx'),
+      'utf-8'
+    );
+    const downloadContextSource = readFileSync(
+      resolve(__dirname, '../../src/renderer/src/context/DownloadContext.tsx'),
+      'utf-8'
+    );
+
+    it('should render the Download History action between Settings and About with a clock-arrow glyph (FR-1)', () => {
+      const settingsPos = menuBarSource.indexOf('data-testid="settings-btn"');
+      const historyPos = menuBarSource.indexOf('data-testid="download-history-btn"');
+      const aboutPos = menuBarSource.indexOf('data-testid="about-btn"');
+
+      expect(historyPos).toBeGreaterThan(-1);
+      expect(settingsPos).toBeLessThan(historyPos);
+      expect(historyPos).toBeLessThan(aboutPos);
+      expect(menuBarSource).toContain('ClockArrowDown');
+      expect(menuBarSource).toContain('menu_download_history');
+      expect(menuBarSource).toContain('w-[30px] h-[30px]');
+      expect(menuBarSource).toContain('w-3.5 h-3.5');
+    });
+
+    it('should open the existing queue modal from the shell action and wire Clear History (FR-2, FR-12)', () => {
+      expect(appShellSource).toContain('onOpenDownloadHistory={openQueueModal}');
+      expect(appShellSource).toContain('onClearHistory={clearHistory}');
+    });
+
+    it('should render sections in Active, Failed, Cancelled, Completed order with stable test ids (FR-3)', () => {
+      const activePos = queueModalSource.indexOf("renderSection('transfers_section_active'");
+      const failedPos = queueModalSource.indexOf("renderSection('transfers_section_failed'");
+      const cancelledPos = queueModalSource.indexOf("renderSection('transfers_section_cancelled'");
+      const completedPos = queueModalSource.indexOf("renderSection('transfers_section_completed'");
+
+      expect(activePos).toBeGreaterThan(-1);
+      expect(activePos).toBeLessThan(failedPos);
+      expect(failedPos).toBeLessThan(cancelledPos);
+      expect(cancelledPos).toBeLessThan(completedPos);
+      expect(queueModalSource).toContain('download-queue-section-');
+    });
+
+    it('should display terminal timestamps for every terminal row and disable blocked retries (FR-9, FR-11, FR-21)', () => {
+      expect(queueModalSource).toContain('formatTerminalTimestamp');
+      expect(queueModalSource).toContain('transfer-terminal-time-');
+      expect(queueModalSource).toContain('isRetryBlockedByActiveDuplicate');
+      expect(queueModalSource).toContain('aria-disabled');
+      expect(queueModalSource).not.toContain('scrollTop');
+      expect(queueModalSource).not.toContain('scrollTo');
+    });
+
+    it('should keep the Clear History action visible and use the canonical label (FR-16, FR-22)', () => {
+      expect(queueModalSource).toContain('transfers_clear_history');
+      expect(queueModalSource).toContain('disabled={!partitioned.hasClearable}');
+
+      expect(getTranslation('en', 'transfers_clear_history')).toBe('Clear history');
+      expect(getTranslation('es', 'transfers_clear_history')).toBe('Limpiar historial');
+    });
+
+    it('should remove only terminal entries in Clear History with no persistence call (FR-12, FR-14)', () => {
+      const clearStart = downloadContextSource.indexOf('const clearHistory');
+      expect(clearStart).toBeGreaterThan(-1);
+      const clearBlock = downloadContextSource.slice(clearStart, clearStart + 400);
+
+      expect(clearBlock).toContain('isTerminalTransferStatus');
+      expect(clearBlock).not.toContain('window.api');
+      expect(downloadContextSource).not.toContain('localStorage');
+      expect(downloadContextSource).not.toContain('fileWrite');
+    });
+
+    it('should expose the canonical section and empty-state strings in both languages (FR-16)', () => {
+      expect(getTranslation('en', 'transfers_section_active')).toBe('In progress');
+      expect(getTranslation('es', 'transfers_section_active')).toBe('En curso');
+      expect(getTranslation('en', 'transfers_section_failed')).toBe('Failed');
+      expect(getTranslation('es', 'transfers_section_failed')).toBe('Fallidas');
+      expect(getTranslation('en', 'transfers_section_cancelled')).toBe('Cancelled');
+      expect(getTranslation('es', 'transfers_section_cancelled')).toBe('Canceladas');
+      expect(getTranslation('en', 'transfers_section_completed')).toBe('Completed');
+      expect(getTranslation('es', 'transfers_section_completed')).toBe('Terminadas');
+      expect(getTranslation('en', 'transfers_empty')).toBe('No downloads yet.');
+      expect(getTranslation('es', 'transfers_empty')).toBe('Aún no hay descargas.');
     });
   });
 });

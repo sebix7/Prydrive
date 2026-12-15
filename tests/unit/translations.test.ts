@@ -465,7 +465,7 @@ describe('Bilingual Localization Dictionary (US-6 / T6 / FR-15)', () => {
       'transfers_cancel',
       'transfers_retry',
       'transfers_open_folder',
-      'transfers_clear_completed',
+      'transfers_clear_history',
       'transfers_footer_summary',
       'transfers_warning_partial',
       // Close-window confirmation (US-12)
@@ -473,8 +473,9 @@ describe('Bilingual Localization Dictionary (US-6 / T6 / FR-15)', () => {
       'close_confirm_desc',
       'close_confirm_cancel',
       'close_confirm_accept',
-      // MenuBar Settings & Download Settings modal
+      // MenuBar Settings & Download History actions
       'menu_settings',
+      'menu_download_history',
       'settings_modal_title',
       'settings_download_path_label',
       'settings_download_path_hint',
@@ -491,8 +492,8 @@ describe('Bilingual Localization Dictionary (US-6 / T6 / FR-15)', () => {
       'export_format_pptx'
     ];
 
-    it('should have all 36 download, transfer, export, and settings keys defined and non-empty in English and Spanish (FR-12)', () => {
-      expect(requiredDownloadKeys).toHaveLength(36);
+    it('should have all 37 download, transfer, export, and settings keys defined and non-empty in English and Spanish (FR-12)', () => {
+      expect(requiredDownloadKeys).toHaveLength(37);
       requiredDownloadKeys.forEach((key) => {
         expect(translations.en[key]).toBeDefined();
         expect(translations.es[key]).toBeDefined();
@@ -527,21 +528,17 @@ describe('Bilingual Localization Dictionary (US-6 / T6 / FR-15)', () => {
       expect(getTranslation('en', 'transfers_modal_title')).toBe('TRANSFERS // DOWNLOADS');
       expect(getTranslation('es', 'transfers_modal_title')).toBe('TRANSFERENCIAS // DESCARGAS');
 
-      expect(getTranslation('en', 'transfers_section_active')).toBe('In progress & queued');
-      expect(getTranslation('es', 'transfers_section_active')).toBe('En curso y en cola');
+      expect(getTranslation('en', 'transfers_section_active')).toBe('In progress');
+      expect(getTranslation('es', 'transfers_section_active')).toBe('En curso');
 
       expect(getTranslation('en', 'transfers_section_failed')).toBe('Failed');
       expect(getTranslation('es', 'transfers_section_failed')).toBe('Fallidas');
 
       expect(getTranslation('en', 'transfers_section_completed')).toBe('Completed');
-      expect(getTranslation('es', 'transfers_section_completed')).toBe('Completadas');
+      expect(getTranslation('es', 'transfers_section_completed')).toBe('Terminadas');
 
-      expect(getTranslation('en', 'transfers_empty')).toBe(
-        'No download transfers in this session.'
-      );
-      expect(getTranslation('es', 'transfers_empty')).toBe(
-        'No hay transferencias de descarga en esta sesión.'
-      );
+      expect(getTranslation('en', 'transfers_empty')).toBe('No downloads yet.');
+      expect(getTranslation('es', 'transfers_empty')).toBe('Aún no hay descargas.');
 
       expect(getTranslation('en', 'transfers_status_queued')).toBe('Queued');
       expect(getTranslation('es', 'transfers_status_queued')).toBe('En cola');
@@ -564,8 +561,8 @@ describe('Bilingual Localization Dictionary (US-6 / T6 / FR-15)', () => {
       expect(getTranslation('en', 'transfers_open_folder')).toBe('Show in folder');
       expect(getTranslation('es', 'transfers_open_folder')).toBe('Mostrar en carpeta');
 
-      expect(getTranslation('en', 'transfers_clear_completed')).toBe('Clear completed');
-      expect(getTranslation('es', 'transfers_clear_completed')).toBe('Limpiar completados');
+      expect(getTranslation('en', 'transfers_clear_history')).toBe('Clear history');
+      expect(getTranslation('es', 'transfers_clear_history')).toBe('Limpiar historial');
 
       expect(
         getTranslation('en', 'transfers_footer_summary', { completed: 3, active: 1 })
@@ -602,6 +599,9 @@ describe('Bilingual Localization Dictionary (US-6 / T6 / FR-15)', () => {
     it('should accurately translate MenuBar Settings button and DownloadSettingsModal labels in English and Spanish (FR-10, FR-12)', () => {
       expect(getTranslation('en', 'menu_settings')).toBe('Settings');
       expect(getTranslation('es', 'menu_settings')).toBe('Ajustes');
+
+      expect(getTranslation('en', 'menu_download_history')).toBe('Download history');
+      expect(getTranslation('es', 'menu_download_history')).toBe('Historial de descargas');
 
       expect(getTranslation('en', 'settings_modal_title')).toBe('SETTINGS // DOWNLOADS');
       expect(getTranslation('es', 'settings_modal_title')).toBe('AJUSTES // DESCARGAS');

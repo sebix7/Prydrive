@@ -51,7 +51,7 @@ This specification defines a comprehensive **Download Transfers Manager** for Pr
 - **FR-6:** WHILE one or more downloads are active or in queue, THE SYSTEM SHALL display a Floating Transfer Trigger in the bottom-right corner of the explorer canvas (`bottom-3 right-3`):
   1. In resting state, THE SYSTEM SHALL render the trigger as a compact geometric card (`40px × 40px`, `rounded-[6px]`) displaying the Google Drive emblem accompanied by a download indicator badge in its bottom-right corner.
   2. WHILE the user hovers over the Floating Transfer Trigger, THE SYSTEM SHALL expand the trigger smoothly to the left into a horizontal transfer pill of exactly `260px` width displaying the actively downloading item's name, visual progress bar, and queue index (e.g. `1 de 3` / `1 of 3`).
-  3. WHEN all downloads complete or are cancelled, THE SYSTEM SHALL hide the Floating Transfer Trigger after a 4-second completion grace period, UNLESS the Download Queue Modal is open.
+  3. WHEN all downloads complete or are cancelled, THE SYSTEM SHALL hide the Floating Transfer Trigger after a 4-second completion grace period, UNLESS the Download Queue Modal is open. *(Superseded by Spec 014 FR-17: hide immediately with no timer.)*
 - **FR-7:** WHEN the user clicks the Floating Transfer Trigger, THE SYSTEM SHALL open the centered **Download Queue Modal** displaying:
   1. A technical index header strip (`TRANSFERENCIAS // DESCARGAS` in `es` / `TRANSFERS // DOWNLOADS` in `en`) with a close action `[ESC]`.
   2. A scrollable transfer items list separated into active, queued, failed, cancelled, and completed entries (cancelled transfers SHALL NOT be presented under the completed section).
@@ -60,9 +60,9 @@ This specification defines a comprehensive **Download Transfers Manager** for Pr
   5. For completed items: filename, formatted file size, completion timestamp, and an **Open Containing Folder** action button (`Mostrar en carpeta`).
   6. For failed items: filename, failure error summary, and a **Retry** action button.
   7. A global action to **Clear Completed** transfers from the list.
-- **FR-8:** WHILE the Download Queue Modal is open, THE SYSTEM SHALL freeze the 4-second auto-hide grace period, keeping the floating trigger and modal visible until the user closes the modal.
+- **FR-8:** WHILE the Download Queue Modal is open, THE SYSTEM SHALL freeze the 4-second auto-hide grace period, keeping the floating trigger and modal visible until the user closes the modal. *(Superseded by Spec 014 FR-17 and FR-18: no timer exists to freeze.)*
 - **FR-9:** THE SYSTEM SHALL close the Download Queue Modal upon pressing `Escape`, clicking the close button in the header strip, or clicking anywhere outside the modal dialog.
-- **FR-10:** THE SYSTEM SHALL render a dedicated **Settings Action Button** within the top menu bar utility cluster positioned between Theme and About (`[Refresh] -> [Language] -> [Theme] -> [Settings] -> [About] -> [Disconnect]`) using a `Settings` gear icon (`w-3.5 h-3.5`):
+- **FR-10:** THE SYSTEM SHALL render a dedicated **Settings Action Button** within the top menu bar utility cluster positioned between Theme and About (`[Refresh] -> [Language] -> [Theme] -> [Settings] -> [About] -> [Disconnect]`) using a `Settings` gear icon (`w-3.5 h-3.5`): *(Extended by Spec 014 FR-1: a Download History action is inserted between Settings and About.)*
   1. Clicking Settings opens a centered Swiss Archive `DownloadSettingsModal` dialog.
   2. The dialog displays the current default download directory in a selectable monospace input.
   3. The dialog provides an **Examine / Change Folder** button (`Examinar...` / `Browse...`) that opens the native OS directory picker dialog (`dialog.showOpenDialog`) to select a new destination path.

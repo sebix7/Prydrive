@@ -10,7 +10,8 @@ import {
   calculateTransferPercent,
   resolveNextAvailableFilename,
   resolveExportExtension,
-  findExistingQueuedTransfer
+  findExistingQueuedTransfer,
+  isRetryBlockedByActiveDuplicate
 } from '../../shared/download-helpers';
 import { DownloadSettingsStorage } from './download-settings-storage';
 import { TokenStorage } from './token-storage';
@@ -39,15 +40,18 @@ export class DownloadQueueManager {
   private readonly settingsStorage: DownloadSettingsStorage;
   private readonly tokenStorage: TokenStorage;
   private readonly googleClient: GoogleAuthClient;
+  private readonly now: () => number;
 
   constructor(
     settingsStorage?: DownloadSettingsStorage,
     tokenStorage?: TokenStorage,
-    googleClient?: GoogleAuthClient
+    googleClient?: GoogleAuthClient,
+    now: () => number = Date.now
   ) {
     this.settingsStorage = settingsStorage || new DownloadSettingsStorage();
     this.tokenStorage = tokenStorage || new TokenStorage();
     this.googleClient = googleClient || new GoogleAuthClient();
+    this.now = now;
   }
 
   get isMonitoring(): boolean {
@@ -180,8 +184,9 @@ export class DownloadQueueManager {
     );
     const destinationPath = path.join(destDir, finalFilename);
 
+    const createdAt = this.now();
     const item: DownloadTransferItem = {
-      id: `transfer-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`,
+      id: `transfer-${createdAt}-${Math.random().toString(36).substring(2, 7)}`,
       driveItemId: params.driveItemId,
       name: finalFilename,
       isDirectory: params.isDirectory,
@@ -191,7 +196,8 @@ export class DownloadQueueManager {
       totalBytes: params.totalBytes ?? null,
       progressPercent: 0,
       destinationPath,
-      exportMimeType: params.exportMimeType
+      exportMimeType: params.exportMimeType,
+      createdAt
     };
 
     this.queue.push(item);
@@ -308,6 +314,25 @@ export class DownloadQueueManager {
     };
   }
 
+  /**
+   * Applies a terminal transition and stamps the Terminal Timestamp exactly once
+   * per attempt (Spec 014 FR-8). Entries removed for remote deletion never receive
+   * a timestamp because they must not reach download history (FR-25).
+   */
+  private markTerminal(
+    item: DownloadTransferItem,
+    status: 'completed' | 'failed' | 'cancelled'
+  ): void {
+    if (item.status === status && item.terminalAt !== undefined) {
+      return;
+    }
+    item.status = status;
+    if (this.removedTransferIds.has(item.id)) {
+      return;
+    }
+    item.terminalAt = this.now();
+  }
+
   async processQueue(): Promise<void> {
     if (this.activeTransfer !== null) {
       // Strictly sequential: 1 download at a time (FR-3.3)
@@ -392,7 +417,7 @@ export class DownloadQueueManager {
         statusAfterStream === 'cancelled' ||
         !this.queue.includes(nextItem)
       ) {
-        nextItem.status = 'cancelled';
+        this.markTerminal(nextItem, 'cancelled');
         try {
           if (fs.existsSync(nextItem.destinationPath)) {
             fs.unlinkSync(nextItem.destinationPath);
@@ -401,13 +426,12 @@ export class DownloadQueueManager {
           // Ignore partial file cleanup failures
         }
       } else {
-        nextItem.status = 'completed';
+        this.markTerminal(nextItem, 'completed');
         nextItem.progressPercent = 100;
-        nextItem.completedAt = Date.now();
       }
     } catch (err) {
       if ((err as Error).name === 'AbortError') {
-        nextItem.status = 'cancelled';
+        this.markTerminal(nextItem, 'cancelled');
         try {
           if (fs.existsSync(nextItem.destinationPath)) {
             fs.unlinkSync(nextItem.destinationPath);
@@ -417,7 +441,7 @@ export class DownloadQueueManager {
         }
       } else {
         console.error('[DownloadQueueManager] Download failed:', (err as Error).message || err);
-        nextItem.status = 'failed';
+        this.markTerminal(nextItem, 'failed');
         nextItem.error = (err as Error).message || 'Download failed';
         try {
           if (fs.existsSync(nextItem.destinationPath)) {
@@ -459,10 +483,10 @@ export class DownloadQueueManager {
       } catch {
         // Ignore partial file unlink failures
       }
-      item.status = 'cancelled';
+      this.markTerminal(item, 'cancelled');
       this.emitProgress(item);
     } else if (item.status === 'queued') {
-      item.status = 'cancelled';
+      this.markTerminal(item, 'cancelled');
       this.emitProgress(item);
     }
 
@@ -476,7 +500,12 @@ export class DownloadQueueManager {
     if (!item) return;
 
     if (item.status === 'failed' || item.status === 'cancelled') {
+      // FR-11: reject retries while the same Drive item is downloading or queued.
+      if (isRetryBlockedByActiveDuplicate(this.queue, item)) {
+        return;
+      }
       item.status = 'queued';
+      item.terminalAt = undefined;
       item.error = undefined;
       item.warning = undefined;
       item.transferredBytes = 0;

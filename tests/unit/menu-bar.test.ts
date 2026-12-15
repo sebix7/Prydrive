@@ -53,7 +53,7 @@ describe('Swiss Archive Menu Bar & Desktop Shell (Spec 006 US-3 / T3)', () => {
       expect(menuBarSource).not.toContain('resolveOptionsSubmenu');
     });
 
-    it('should render top-right utility cluster in sequence: Refresh -> LanguageToggle -> ThemeToggle -> About -> Disconnect (FR-7, FR-9, FR-16, Spec 006 T7)', () => {
+    it('should render top-right utility cluster in sequence: Refresh -> LanguageToggle -> ThemeToggle -> Settings -> Download History -> About -> Disconnect (FR-7, FR-9, FR-16, Spec 006 T7, Spec 014 FR-1)', () => {
       const menuBarSource = readFileSync(
         resolve(__dirname, '../../src/renderer/src/components/shell/MenuBar.tsx'),
         'utf-8'
@@ -61,18 +61,24 @@ describe('Swiss Archive Menu Bar & Desktop Shell (Spec 006 US-3 / T3)', () => {
       const refreshPos = menuBarSource.indexOf('data-testid="header-refresh-btn"');
       const languagePos = menuBarSource.indexOf('<LanguageToggle');
       const themePos = menuBarSource.indexOf('<ThemeToggle');
+      const settingsPos = menuBarSource.indexOf('data-testid="settings-btn"');
+      const historyPos = menuBarSource.indexOf('data-testid="download-history-btn"');
       const aboutPos = menuBarSource.indexOf('data-testid="about-btn"');
       const disconnectPos = menuBarSource.indexOf('data-testid="topbar-disconnect-btn"');
 
       expect(refreshPos).toBeGreaterThan(-1);
       expect(languagePos).toBeGreaterThan(-1);
       expect(themePos).toBeGreaterThan(-1);
+      expect(settingsPos).toBeGreaterThan(-1);
+      expect(historyPos).toBeGreaterThan(-1);
       expect(aboutPos).toBeGreaterThan(-1);
       expect(disconnectPos).toBeGreaterThan(-1);
 
       expect(refreshPos).toBeLessThan(languagePos);
       expect(languagePos).toBeLessThan(themePos);
-      expect(themePos).toBeLessThan(aboutPos);
+      expect(themePos).toBeLessThan(settingsPos);
+      expect(settingsPos).toBeLessThan(historyPos);
+      expect(historyPos).toBeLessThan(aboutPos);
       expect(aboutPos).toBeLessThan(disconnectPos);
     });
   });

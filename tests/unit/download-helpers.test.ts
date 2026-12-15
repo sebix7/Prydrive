@@ -11,7 +11,12 @@ import {
   getTransferQueueSummary,
   partitionTransfersByStatus,
   formatTransferBytes,
-  FLOATING_TRIGGER_GRACE_MS
+  FLOATING_TRIGGER_GRACE_MS,
+  resolveTerminalTimestamp,
+  sortActiveGroup,
+  sortByTerminalTimestampDesc,
+  isRetryBlockedByActiveDuplicate,
+  formatTerminalTimestamp
 } from '../../src/shared/download-helpers';
 import type { DownloadTransferItem } from '../../src/shared/types';
 
@@ -352,6 +357,197 @@ describe('Download Pure Helpers (Spec 012 US-2 / T2 / FR-3.4, FR-4, FR-5, EC-2, 
           'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
         )
       ).toBeUndefined();
+    });
+  });
+
+  describe('Download History Ordering & Terminal Timestamps (Spec 014 US-1 / T1 / FR-4..FR-8, FR-11, FR-21, FR-26)', () => {
+    const makeItem = (
+      id: string,
+      status: DownloadTransferItem['status'],
+      extra: Partial<DownloadTransferItem> = {}
+    ): DownloadTransferItem => ({
+      id,
+      driveItemId: `drive-${id}`,
+      name: `item-${id}.pdf`,
+      isDirectory: false,
+      iconType: 'pdf',
+      status,
+      transferredBytes: 0,
+      totalBytes: 1024,
+      progressPercent: status === 'completed' ? 100 : 0,
+      destinationPath: `/downloads/item-${id}.pdf`,
+      ...extra
+    });
+
+    it('should resolve the terminal timestamp from terminalAt, then createdAt, then null (FR-8, FR-26)', () => {
+      expect(resolveTerminalTimestamp(makeItem('a', 'completed', { terminalAt: 500, createdAt: 100 }))).toBe(500);
+      expect(resolveTerminalTimestamp(makeItem('b', 'completed', { createdAt: 100 }))).toBe(100);
+      expect(resolveTerminalTimestamp(makeItem('c', 'completed'))).toBeNull();
+    });
+
+    it('should order the active group with the downloading entry first and queued entries in queue order (FR-4)', () => {
+      const queuedA = makeItem('q-a', 'queued', { createdAt: 10 });
+      const queuedB = makeItem('q-b', 'queued', { createdAt: 20 });
+      const downloading = makeItem('d', 'downloading', { createdAt: 30, startedAt: 31 });
+
+      const sorted = sortActiveGroup([queuedA, queuedB, downloading]);
+      expect(sorted.map((i) => i.id)).toEqual(['d', 'q-a', 'q-b']);
+    });
+
+    it('should order completed entries from most recent to least recent (FR-5)', () => {
+      const partitioned = partitionTransfersByStatus([
+        makeItem('c-old', 'completed', { terminalAt: 100 }),
+        makeItem('c-new', 'completed', { terminalAt: 300 }),
+        makeItem('c-mid', 'completed', { terminalAt: 200 })
+      ]);
+      expect(partitioned.finished.map((i) => i.id)).toEqual(['c-new', 'c-mid', 'c-old']);
+    });
+
+    it('should order failed entries from most recent to least recent (FR-6)', () => {
+      const partitioned = partitionTransfersByStatus([
+        makeItem('f-old', 'failed', { terminalAt: 100 }),
+        makeItem('f-new', 'failed', { terminalAt: 300 })
+      ]);
+      expect(partitioned.failed.map((i) => i.id)).toEqual(['f-new', 'f-old']);
+    });
+
+    it('should order cancelled entries from most recent to least recent (FR-7)', () => {
+      const partitioned = partitionTransfersByStatus([
+        makeItem('x-old', 'cancelled', { terminalAt: 100 }),
+        makeItem('x-new', 'cancelled', { terminalAt: 300 })
+      ]);
+      expect(partitioned.cancelled.map((i) => i.id)).toEqual(['x-new', 'x-old']);
+    });
+
+    it('should break equal timestamps by placing the entry created later first (FR-8, EC-1)', () => {
+      const earlier = makeItem('earlier', 'completed', { terminalAt: 500, createdAt: 100 });
+      const later = makeItem('later', 'completed', { terminalAt: 500, createdAt: 200 });
+
+      expect(
+        sortByTerminalTimestampDesc([earlier, later]).map((i) => i.id)
+      ).toEqual(['later', 'earlier']);
+    });
+
+    it('should fall back to creation time when the terminal timestamp is missing (FR-26, EC-16)', () => {
+      const withStamp = makeItem('stamped', 'failed', { terminalAt: 300, createdAt: 100 });
+      const withoutStamp = makeItem('created-late', 'failed', { createdAt: 400 });
+
+      expect(
+        sortByTerminalTimestampDesc([withStamp, withoutStamp]).map((i) => i.id)
+      ).toEqual(['created-late', 'stamped']);
+    });
+
+    it('should place an entry with neither timestamp after every timestamped entry in its section (FR-26, EC-16)', () => {
+      const timestamped = makeItem('timestamped', 'cancelled', { terminalAt: 100 });
+      const untimed = makeItem('untimed', 'cancelled');
+
+      expect(
+        sortByTerminalTimestampDesc([untimed, timestamped]).map((i) => i.id)
+      ).toEqual(['timestamped', 'untimed']);
+    });
+
+    it('should keep the recorded order when the system clock moves backward (EC-17)', () => {
+      const partitioned = partitionTransfersByStatus([
+        makeItem('recorded-first', 'completed', { terminalAt: 900 }),
+        makeItem('recorded-second', 'completed', { terminalAt: 100 })
+      ]);
+      expect(partitioned.finished.map((i) => i.id)).toEqual([
+        'recorded-first',
+        'recorded-second'
+      ]);
+    });
+
+    it('should not mutate the input array when sorting (FR-8)', () => {
+      const items = [
+        makeItem('one', 'completed', { terminalAt: 100 }),
+        makeItem('two', 'completed', { terminalAt: 300 })
+      ];
+      const snapshot = items.map((i) => i.id);
+
+      sortByTerminalTimestampDesc(items);
+      sortActiveGroup(items);
+
+      expect(items.map((i) => i.id)).toEqual(snapshot);
+    });
+
+    it('should return empty sections for statuses with no entries (FR-3, EC-20)', () => {
+      const partitioned = partitionTransfersByStatus([
+        makeItem('only-active', 'downloading', { createdAt: 10 })
+      ]);
+
+      expect(partitioned.failed).toEqual([]);
+      expect(partitioned.cancelled).toEqual([]);
+      expect(partitioned.finished).toEqual([]);
+      expect(partitioned.inFlight.map((i) => i.id)).toEqual(['only-active']);
+    });
+
+    it('should report hasClearable true when only failed entries exist and false for active-only input (FR-12, FR-22, EC-21)', () => {
+      const failedOnly = partitionTransfersByStatus([makeItem('f', 'failed', { terminalAt: 100 })]);
+      expect(failedOnly.hasClearable).toBe(true);
+
+      const activeOnly = partitionTransfersByStatus([
+        makeItem('d', 'downloading', { createdAt: 10 }),
+        makeItem('q', 'queued', { createdAt: 20 })
+      ]);
+      expect(activeOnly.hasClearable).toBe(false);
+    });
+
+    it('should block a retry only when another entry for the same Drive item is downloading or queued (FR-11, EC-14)', () => {
+      const target = makeItem('target', 'failed', {
+        driveItemId: 'shared',
+        terminalAt: 100
+      });
+
+      const withQueuedDuplicate = [
+        target,
+        makeItem('dup-queued', 'queued', { driveItemId: 'shared', createdAt: 200 })
+      ];
+      const withDownloadingDuplicate = [
+        target,
+        makeItem('dup-active', 'downloading', { driveItemId: 'shared', createdAt: 200 })
+      ];
+      const withoutDuplicate = [
+        target,
+        makeItem('other', 'queued', { driveItemId: 'different', createdAt: 200 }),
+        makeItem('same-terminal', 'completed', { driveItemId: 'shared', terminalAt: 300 })
+      ];
+
+      expect(isRetryBlockedByActiveDuplicate(withQueuedDuplicate, target)).toBe(true);
+      expect(isRetryBlockedByActiveDuplicate(withDownloadingDuplicate, target)).toBe(true);
+      expect(isRetryBlockedByActiveDuplicate(withoutDuplicate, target)).toBe(false);
+    });
+
+    it('should format same-day timestamps as HH:MM:SS and other-day timestamps with a YYYY-MM-DD prefix (FR-21)', () => {
+      const sameDay = new Date(2026, 5, 15, 14, 3, 9).getTime();
+      const nowSameDay = new Date(2026, 5, 15, 20, 0, 0).getTime();
+      const previousDay = new Date(2026, 5, 14, 9, 5, 1).getTime();
+
+      expect(formatTerminalTimestamp(sameDay, nowSameDay)).toBe('14:03:09');
+      expect(formatTerminalTimestamp(previousDay, nowSameDay)).toBe('2026-06-14 09:05:01');
+    });
+
+    it('should return an empty string for a missing or non-finite timestamp (FR-21)', () => {
+      expect(formatTerminalTimestamp(undefined)).toBe('');
+      expect(formatTerminalTimestamp(null)).toBe('');
+      expect(formatTerminalTimestamp(Number.NaN)).toBe('');
+    });
+
+    it('should keep partition grouping unchanged while sorting each group (012 FR-7.2)', () => {
+      const partitioned = partitionTransfersByStatus([
+        makeItem('1', 'completed', { terminalAt: 100 }),
+        makeItem('2', 'downloading', { createdAt: 10 }),
+        makeItem('3', 'queued', { createdAt: 20 }),
+        makeItem('4', 'failed', { terminalAt: 200 }),
+        makeItem('5', 'cancelled', { terminalAt: 300 })
+      ]);
+
+      expect(partitioned.inFlight.map((i) => i.id)).toEqual(['2', '3']);
+      expect(partitioned.failed.map((i) => i.id)).toEqual(['4']);
+      expect(partitioned.cancelled.map((i) => i.id)).toEqual(['5']);
+      expect(partitioned.finished.map((i) => i.id)).toEqual(['1']);
+      expect(partitioned.completedCount).toBe(1);
+      expect(partitioned.activeCount).toBe(2);
+      expect(partitioned.hasClearable).toBe(true);
     });
   });
 });

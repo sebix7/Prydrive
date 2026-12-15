@@ -128,7 +128,10 @@ export interface DownloadTransferItem {
   error?: string;
   warning?: string;
   startedAt?: number;
-  completedAt?: number;
+  /** Enqueue instant, used as creation-order key and ordering fallback (Spec 014 FR-8, FR-26). */
+  createdAt?: number;
+  /** Terminal Timestamp: set once when the entry completes, fails, or is cancelled (Spec 014 FR-8). */
+  terminalAt?: number;
   exportMimeType?: string;
 }
 

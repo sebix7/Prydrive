@@ -6,7 +6,7 @@ import type {
   LanguageCode,
   RemovedDownloadNotice
 } from '../../../shared/types';
-import { upsertTransferItem } from '../../../shared/download-helpers';
+import { upsertTransferItem, isTerminalTransferStatus } from '../../../shared/download-helpers';
 import { getTranslation } from '../../../shared/i18n/translations';
 
 export interface DownloadContextType {
@@ -20,7 +20,7 @@ export interface DownloadContextType {
   cancelDownload: (transferId: string) => Promise<void>;
   retryDownload: (transferId: string) => Promise<void>;
   openContainingFolder: (filePath: string) => Promise<void>;
-  clearCompleted: () => void;
+  clearHistory: () => void;
   setQueueModalOpen: (isOpen: boolean) => void;
   openQueueModal: () => void;
   closeQueueModal: () => void;
@@ -43,7 +43,7 @@ const defaultDownloadContext: DownloadContextType = {
   cancelDownload: async () => {},
   retryDownload: async () => {},
   openContainingFolder: async () => {},
-  clearCompleted: () => {},
+  clearHistory: () => {},
   setQueueModalOpen: () => {},
   openQueueModal: () => {},
   closeQueueModal: () => {},
@@ -183,10 +183,8 @@ export const DownloadProvider: React.FC<DownloadProviderProps> = ({
     await window.api.download.openContainingFolder(filePath);
   }, []);
 
-  const clearCompleted = useCallback((): void => {
-    setTransfers((prev) =>
-      prev.filter((item) => item.status !== 'completed' && item.status !== 'cancelled')
-    );
+  const clearHistory = useCallback((): void => {
+    setTransfers((prev) => prev.filter((item) => !isTerminalTransferStatus(item.status)));
   }, []);
 
   const openQueueModal = useCallback((): void => {
@@ -278,7 +276,7 @@ export const DownloadProvider: React.FC<DownloadProviderProps> = ({
         cancelDownload,
         retryDownload,
         openContainingFolder,
-        clearCompleted,
+        clearHistory,
         setQueueModalOpen: setIsQueueModalOpen,
         openQueueModal,
         closeQueueModal,

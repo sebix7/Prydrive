@@ -36,6 +36,7 @@ interface AppShellProps {
     onDisconnectClick: () => void;
     onToggleSidebar: () => void;
     onOpenAbout: () => void;
+    onOpenDownloadHistory?: () => void;
     onSetLanguage: (lang: 'en' | 'es') => void;
     theme?: ThemeMode;
     onSetTheme?: (theme: ThemeMode) => void;
@@ -94,10 +95,11 @@ const AppShellContent: React.FC<AppShellProps> = ({
     transfers,
     isQueueModalOpen,
     closeQueueModal,
+    openQueueModal,
     cancelDownload,
     retryDownload,
     openContainingFolder,
-    clearCompleted,
+    clearHistory,
     settings,
     isSettingsModalOpen,
     settingsError,
@@ -155,6 +157,7 @@ const AppShellContent: React.FC<AppShellProps> = ({
             onDisconnectClick: onDisconnect,
             onToggleSidebar: toggleSidebar,
             onOpenAbout: () => dispatch({ type: 'OPEN_ABOUT_MODAL' }),
+            onOpenDownloadHistory: openQueueModal,
             onSetLanguage,
             theme,
             onSetTheme,
@@ -174,6 +177,7 @@ const AppShellContent: React.FC<AppShellProps> = ({
           onDisconnectClick={onDisconnect}
           onToggleSidebar={toggleSidebar}
           onOpenSettings={openSettingsModal}
+          onOpenDownloadHistory={openQueueModal}
           onOpenAbout={() => dispatch({ type: 'OPEN_ABOUT_MODAL' })}
           onSetLanguage={onSetLanguage}
           theme={theme}
@@ -322,7 +326,7 @@ const AppShellContent: React.FC<AppShellProps> = ({
         onOpenFolder={(filePath) => {
           void openContainingFolder(filePath);
         }}
-        onClearCompleted={clearCompleted}
+        onClearHistory={clearHistory}
         remoteDeletedNotice={remoteDeletedNotice}
         onDismissRemoteNotice={dismissRemoteDeletedNotice}
         language={language}

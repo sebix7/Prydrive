@@ -25,7 +25,9 @@ import type {
 } from '../../../../shared/types';
 import {
   partitionTransfersByStatus,
-  formatTransferBytes
+  formatTransferBytes,
+  formatTerminalTimestamp,
+  isRetryBlockedByActiveDuplicate
 } from '../../../../shared/download-helpers';
 import { resolveItemCategory } from '../../../../shared/item-details';
 import { getTranslation } from '../../../../shared/i18n/translations';
@@ -37,7 +39,7 @@ export interface DownloadQueueModalProps {
   onCancel: (transferId: string) => void;
   onRetry: (transferId: string) => void;
   onOpenFolder: (filePath: string) => void;
-  onClearCompleted: () => void;
+  onClearHistory: () => void;
   remoteDeletedNotice?: RemovedDownloadNotice[] | null;
   onDismissRemoteNotice?: () => void;
   language?: LanguageCode;
@@ -74,16 +76,6 @@ function renderTransferIcon(iconType: StorageItemType, isDirectory: boolean): Re
   }
 }
 
-function formatCompletionTime(timestamp?: number): string {
-  if (!timestamp) return '';
-  try {
-    const date = new Date(timestamp);
-    return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
-  } catch {
-    return '';
-  }
-}
-
 /**
  * Centered Swiss Archive Download Queue Modal (Spec 012 US-5 / T5 / FR-7, FR-8, FR-9, EC-3, EC-4, EC-8, EC-12).
  * Presents active, queued, failed, and completed transfers with individual lifecycle controls.
@@ -95,7 +87,7 @@ export const DownloadQueueModal: React.FC<DownloadQueueModalProps> = ({
   onCancel,
   onRetry,
   onOpenFolder,
-  onClearCompleted,
+  onClearHistory,
   remoteDeletedNotice = null,
   onDismissRemoteNotice,
   language = 'en'
@@ -130,7 +122,9 @@ export const DownloadQueueModal: React.FC<DownloadQueueModalProps> = ({
     const transferredFormatted = formatTransferBytes(item.transferredBytes);
     const totalFormatted =
       item.totalBytes !== null ? formatTransferBytes(item.totalBytes) : null;
-    const completedTime = formatCompletionTime(item.completedAt);
+    const terminalTime = formatTerminalTimestamp(item.terminalAt);
+    const retryBlocked =
+      (isFailed || isCancelled) && isRetryBlockedByActiveDuplicate(transfers, item);
 
     return (
       <div
@@ -210,22 +204,47 @@ export const DownloadQueueModal: React.FC<DownloadQueueModalProps> = ({
                   </span>
                 )}
               </div>
-              {completedTime && <span className="shrink-0">{completedTime}</span>}
+              {terminalTime && (
+                <span
+                  data-testid={`transfer-terminal-time-${item.id}`}
+                  className="shrink-0"
+                >
+                  {terminalTime}
+                </span>
+              )}
             </div>
           )}
 
           {isFailed && (
-            <div
-              className="font-mono text-[10px] text-[#DC2626] dark:text-[#EF4444] truncate"
-              title={item.error || getTranslation(language, 'transfers_status_failed')}
-            >
-              {item.error || getTranslation(language, 'transfers_status_failed')}
+            <div className="flex items-center justify-between gap-2 font-mono text-[10px] text-[#DC2626] dark:text-[#EF4444]">
+              <span
+                className="truncate"
+                title={item.error || getTranslation(language, 'transfers_status_failed')}
+              >
+                {item.error || getTranslation(language, 'transfers_status_failed')}
+              </span>
+              {terminalTime && (
+                <span
+                  data-testid={`transfer-terminal-time-${item.id}`}
+                  className="shrink-0 text-[#7C8087] dark:text-[#6B7280]"
+                >
+                  {terminalTime}
+                </span>
+              )}
             </div>
           )}
 
           {isCancelled && (
-            <div className="font-mono text-[10px] text-[#7C8087] dark:text-[#6B7280]">
-              {getTranslation(language, 'transfers_status_cancelled')}
+            <div className="flex items-center justify-between gap-2 font-mono text-[10px] text-[#7C8087] dark:text-[#6B7280]">
+              <span>{getTranslation(language, 'transfers_status_cancelled')}</span>
+              {terminalTime && (
+                <span
+                  data-testid={`transfer-terminal-time-${item.id}`}
+                  className="shrink-0"
+                >
+                  {terminalTime}
+                </span>
+              )}
             </div>
           )}
         </div>
@@ -263,9 +282,11 @@ export const DownloadQueueModal: React.FC<DownloadQueueModalProps> = ({
               type="button"
               data-testid={`transfer-retry-btn-${item.id}`}
               onClick={() => onRetry(item.id)}
+              disabled={retryBlocked}
+              aria-disabled={retryBlocked}
               title={getTranslation(language, 'transfers_retry')}
               aria-label={getTranslation(language, 'transfers_retry')}
-              className="w-7 h-7 rounded-[4px] border border-[#C9C6BD] dark:border-[#2C323D] bg-[#FFFFFF] dark:bg-[#181C23] text-[#7C8087] dark:text-[#6B7280] hover:bg-[#ECEAE3] dark:hover:bg-[#1E232C] hover:border-[#1B44E8] dark:hover:border-[#3B66FF] hover:text-[#1B44E8] dark:hover:text-[#3B66FF] flex items-center justify-center transition-colors cursor-pointer focus:outline-none focus-visible:ring-1 focus-visible:ring-[#1B44E8]"
+              className="w-7 h-7 rounded-[4px] border border-[#C9C6BD] dark:border-[#2C323D] bg-[#FFFFFF] dark:bg-[#181C23] text-[#7C8087] dark:text-[#6B7280] hover:bg-[#ECEAE3] dark:hover:bg-[#1E232C] hover:border-[#1B44E8] dark:hover:border-[#3B66FF] hover:text-[#1B44E8] dark:hover:text-[#3B66FF] disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:border-[#C9C6BD] dark:disabled:hover:border-[#2C323D] disabled:hover:text-[#7C8087] dark:disabled:hover:text-[#6B7280] flex items-center justify-center transition-colors cursor-pointer focus:outline-none focus-visible:ring-1 focus-visible:ring-[#1B44E8]"
             >
               <RotateCw className="w-3.5 h-3.5" />
             </button>
@@ -288,7 +309,9 @@ export const DownloadQueueModal: React.FC<DownloadQueueModalProps> = ({
     return (
       <div className="flex flex-col">
         <div className="h-6 px-3 bg-[#FAF9F6] dark:bg-[#101216] border-b border-[#DFDDD6] dark:border-[#222730] flex items-center font-mono text-[10px] font-semibold uppercase tracking-wider text-[#7C8087] dark:text-[#6B7280]">
-          {getTranslation(language, titleKey)} ({sectionItems.length})
+          <span data-testid={`download-queue-section-${titleKey}`}>
+            {getTranslation(language, titleKey)} ({sectionItems.length})
+          </span>
         </div>
         {sectionItems.map((item, idx) =>
           renderTransferRow(item, includeQueuePosition ? idx + 1 : undefined)
@@ -394,10 +417,10 @@ export const DownloadQueueModal: React.FC<DownloadQueueModalProps> = ({
             type="button"
             data-testid="download-queue-clear-btn"
             disabled={!partitioned.hasClearable}
-            onClick={onClearCompleted}
+            onClick={onClearHistory}
             className="px-2 py-1 rounded-[4px] border border-[#C9C6BD] dark:border-[#2C323D] bg-[#FFFFFF] dark:bg-[#181C23] text-[#111315] dark:text-[#F3F4F6] hover:bg-[#ECEAE3] dark:hover:bg-[#1E232C] hover:border-[#1B44E8] dark:hover:border-[#3B66FF] hover:text-[#1B44E8] dark:hover:text-[#3B66FF] disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:border-[#C9C6BD] dark:disabled:hover:border-[#2C323D] disabled:hover:text-[#111315] dark:disabled:hover:text-[#F3F4F6] transition-colors cursor-pointer font-mono text-[10.5px]"
           >
-            {getTranslation(language, 'transfers_clear_completed')}
+            {getTranslation(language, 'transfers_clear_history')}
           </button>
         </div>
       </div>

@@ -9,18 +9,13 @@ Project memory across sessions. Maximum ~75 lines: summarize or prune obsolete i
 - `specs/001-auth-google/` fully implemented (T1-T6 completed: US-1 through US-6).
 - GitHub Actions CI (`ci.yml`) and automated SemVer release pipeline (`commit-and-tag-version`, `release.yml`) implemented.
 - Baseline release `v0.1.0` published to remote with automated changelog (`CHANGELOG.md`).
-- `specs/002-app-shell/` completed and validated (T1-T5: US-1 through US-5).
-- Minor release `v0.2.0` published to remote with automated changelog (`CHANGELOG.md`).
-- `specs/003-about-links/` released in `v0.2.1`.
-- `specs/004-drive-explorer/` completed, validated (`FULFILLED`), and released in `v0.3.0`.
+- `specs/002-app-shell/` completed and validated (T1-T5: US-1 through US-5); minor release `v0.2.0` published to remote with automated changelog (`CHANGELOG.md`).
 - `specs/005-theme-mode/` completed, validated (`FULFILLED`), and released in `v0.4.0`.
 - `specs/006-swiss-archive-ui/` completed, validated (`FULFILLED`), and released in `v0.5.0`.
 - `specs/007-folder-tree/` completed, validated (`FULFILLED`), and released in `v0.6.0`.
-- Brand identity normalized to unified white-tile icon (no nested boxes) in `v0.6.2`.
 - `specs/008-cloud-providers-showcase/` completed, validated (`FULFILLED`), and released in `v0.7.0`.
 - `specs/009-panel-toggle-controls/` completed, validated (`FULFILLED`), and released in `v0.8.0`.
 - `specs/010-explorer-breadcrumbs/` completed, validated (`FULFILLED`), and released in `v0.9.0`.
-- `specs/006-swiss-archive-ui/` patch updates released in `v0.9.1` (T6: Alternative C reordering; T7: header refresh button and status bar left-alignment).
 - `specs/011-item-details-popover/` completed, validated (`FULFILLED`), and released in `v0.10.0`.
 - `specs/012-download-transfers/` T1-T8 released in `v0.11.0`; T9, T10, and T11 (US-11 in-flight remote deletion monitoring, auto-refresh & notification) implemented and verified green; T12 (US-12 close-window confirmation with in-flight downloads) implemented and verified green; Decision 17 removed the unused `DEFAULT_DOWNLOAD_DIR` env placeholder (spec/plan/T6 updated, `.env`/`.env.example` cleaned); T13 (US-13 queued transfer retargeting on folder change, including the Settings modal clarification) implemented and verified green.
 - US-11 hardening (bugfix pass): cancelled transfers now render in their own modal section; remote deletion reloads the active folder in place (`reloadCurrentDirectory`) instead of resetting navigation; late progress snapshots for removed transfers are suppressed in Main and Renderer; the deletion notice is mirrored inside the Download Queue Modal (auto-dismiss paused while it is open).
@@ -29,6 +24,7 @@ Project memory across sessions. Maximum ~75 lines: summarize or prune obsolete i
 - `specs/001-auth-google/` change request 2 (US-8 / FR-21, FR-22, NFR-4, EC-11..EC-14) implemented as **T8**: `tests/unit/auth-ui-verification.test.tsx` renders the Drive-access notice (EN/ES), the quota skeleton/loaded/refresh/fallback states, and the awaiting modal via `react-dom/server` with no DOM emulation or new dependency; suite 42 files / 547 tests green; typecheck clean.
 - `specs/001-auth-google/` change request 3 (US-9 / FR-23, NFR-5, EC-15..EC-19) implemented as **T9**: `src/shared/auth-notices.ts` (`resolveAuthFailure`), language storage helpers in `shell-state.ts`, `App.tsx` delegates to both; new `auth-behavior-verification.test.tsx` + `oauth-retry.test.ts`; suite 44 files / 558 tests green; typecheck clean.
 - `specs/001-auth-google/` change request 4 (US-10 / FR-24, NFR-6, EC-20..EC-23; NFR-2 redefined as app-side bound) implemented as **T10**: `canStartSignIn` in `shell-state.ts`, `resolveSignInPrecheck` in `auth-notices.ts`, consumed by `WelcomeScreen.tsx` and `App.tsx`; new `sign-in-admission.test.tsx` (7 tests); suite 45 files / 565 tests green; typecheck clean.
+- `specs/014-download-history/` spec approved + plan + tasks (2 tasks). **T1 (US-1) implemented**: top-bar Download History action (`ClockArrowDown`, between Settings and About), deterministic modal ordering (each `partitionTransfersByStatus` group sorted), `createdAt`/`terminalAt` stamped in Main (injected clock, `markTerminal`, remote-delete guard), retry admission guard in Main mirrored by a disabled button, Renderer-only `clearHistory` including failed, canonical EN/ES strings; suite 45 files / 595 tests green; typecheck clean. T2 (US-2, immediate widget hiding) pending.
 
 ## Decisions (and why)
 - **Zero-idle in-flight remote deletion monitoring**: 5s timer strictly runs when in-flight transfers exist and stops on idle, clearing partial files and notifying via Swiss Archive banner on remote trashing/deletion.
@@ -57,6 +53,7 @@ Project memory across sessions. Maximum ~75 lines: summarize or prune obsolete i
 - **Centered README header**: The title and icon use raw `<h1 align="center">` / `<p align="center"><img></p>` because GFM cannot center Markdown and GitHub strips CSS; NFR-2 permits only this presentational HTML, so the icon is detected via `<img>` in `extractImages` and the title is checked by `validateHeaderAlignment` instead of ATX heading parsing.
 - **Direct interaction protocol (No skills/commands)**: Explicit instructions/orders permit code modifications; questions/inquiries strictly prohibit code changes (text-only response).
 - **Static auth-UI tests via `react-dom/server`**: NFR-4 asserts presence, stable identifiers, and localized text per state; `jsdom` + Testing Library were rejected to avoid a new dependency, keep the Node test environment, and leave click/timer logic to existing IPC, reducer, and pure-helper suites.
+- **Download history metadata (Spec 014)**: `DownloadTransferItem` gained `createdAt` and renamed `completedAt` → `terminalAt`, one ordering key for completed/failed/cancelled (never persisted). Clear History stays Renderer-only (no new IPC) because no Main-process behavior depends on terminal rows.
 
 ## Learnings and errors to avoid
 - Do not use embedded WebViews for Google login; Google blocks them for security. Always use the system default browser with an ephemeral loopback server.
@@ -75,3 +72,6 @@ Project memory across sessions. Maximum ~75 lines: summarize or prune obsolete i
 - Before documenting an env var in `.env.example`, verify it is actually read via `process.env`; unused placeholders mislead operators. Guard the contract with a test that scans `.env.example` and `src/` for the name.
 - When relocating queued downloads, re-resolve names against the target folder and strip an existing ` (n)` suffix before calling `resolveNextAvailableFilename`; otherwise a moved `name (1).ext` becomes `name (1) (1).ext` instead of `name (2).ext`.
 - `pnpm run <script> -- --flag` forwards a literal `--` to the binary, so yargs ignores the flag: `commit-and-tag-version -- --dry-run` performs a REAL bump/commit/tag. Use `pnpm run <script> --dry-run` (no separator) for previews.
+- `tsconfig.web.json` type-checks only an explicit allowlist of `.tsx` tests (`auth-ui-verification`, `auth-behavior-verification`, `sign-in-admission`); any new test must be `.ts` or that list must be extended, otherwise it ships untypechecked.
+- Floating-widget visibility must stay a pure predicate over transfer statuses (`hasInFlightTransfers`): an `isVisible` state machine or a grace constant re-introduces a one-commit lag that `tsc` and a green suite will not catch (Spec 014 FR-17, NFR-6).
+- The README `## Features` list is locked to exactly nine bullets by `readme-documentation.test.ts`; fold a new capability into an existing bullet instead of adding a tenth, or update that spec's test deliberately.

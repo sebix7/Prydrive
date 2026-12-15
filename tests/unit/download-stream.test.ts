@@ -1240,4 +1240,296 @@ describe('Queued Transfer Retargeting on Folder Change (Spec 012 US-13 / T13 / F
       }
     }
   });
+
+  describe('Terminal Timestamps, Ordering Metadata & Retry Admission (Spec 014 US-1 / T1 / FR-8, FR-10, FR-11, FR-12)', () => {
+    interface ClockHarnessOptions {
+      failing?: string[];
+      gateDriveItemId?: string;
+      gateRef?: { current: boolean };
+      initialClock?: number;
+    }
+
+    interface ClockHarness {
+      manager: DownloadQueueManager;
+      advance: (value: number) => void;
+      releaseActive: () => void;
+      activeStarted: Promise<void>;
+    }
+
+    function createClockHarness(
+      directory: string,
+      options: ClockHarnessOptions = {}
+    ): ClockHarness {
+      let clock = options.initialClock ?? 1000;
+      const failingIds = new Set(options.failing ?? []);
+      const gatedId = options.gateDriveItemId;
+      let handledGate = false;
+
+      let releaseActive = (): void => {};
+      let activeGate = Promise.resolve();
+      if (gatedId) {
+        activeGate = new Promise<void>((resolve) => {
+          releaseActive = resolve;
+        });
+      }
+      let markActiveStarted = (): void => {};
+      const activeStarted = new Promise<void>((resolve) => {
+        markActiveStarted = resolve;
+      });
+
+      const mockDrive = {
+        files: {
+          get: async ({ fileId }: { fileId: string }) => {
+            const shouldGate =
+              gatedId !== undefined &&
+              fileId === gatedId &&
+              !handledGate &&
+              (!options.gateRef || options.gateRef.current);
+            if (shouldGate) {
+              handledGate = true;
+              markActiveStarted();
+              await activeGate;
+            }
+            if (failingIds.has(fileId)) {
+              throw new Error(`Simulated failure for ${fileId}`);
+            }
+            return { data: Readable.from([Buffer.from(`data-${fileId}`)]) };
+          }
+        }
+      } as unknown as drive_v3.Drive;
+
+      const fakeSettings = { getSettings: () => ({ defaultDownloadPath: directory }) };
+      const fakeTokenStorage = {
+        loadSession: async () => ({ refreshToken: 'mock-rt', email: 'a@b.com', savedAt: Date.now() })
+      };
+      const fakeGoogleClient = { getDriveClient: () => mockDrive };
+
+      const manager = new DownloadQueueManager(
+        fakeSettings as never,
+        fakeTokenStorage as never,
+        fakeGoogleClient as never,
+        () => clock
+      );
+
+      return {
+        manager,
+        advance: (value: number) => {
+          clock = value;
+        },
+        releaseActive,
+        activeStarted
+      };
+    }
+
+    function waitForNextStatus(
+      manager: DownloadQueueManager,
+      status: DownloadTransferItem['status']
+    ): Promise<DownloadTransferItem> {
+      return new Promise((resolve) => {
+        const unsubscribe = manager.onProgress((item) => {
+          if (item.status === status) {
+            unsubscribe();
+            resolve(item);
+          }
+        });
+      });
+    }
+
+    function enqueueFile(
+      manager: DownloadQueueManager,
+      driveItemId: string,
+      name = `${driveItemId}.bin`
+    ): DownloadTransferItem {
+      return manager.enqueue({
+        driveItemId,
+        name,
+        isDirectory: false,
+        iconType: 'file',
+        totalBytes: 20
+      });
+    }
+
+    it('stamps createdAt on enqueue and keeps it stable across progress emissions (FR-8)', async () => {
+      const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'prydrive-clock-created-'));
+      const harness = createClockHarness(tempDir);
+      try {
+        const completed = waitForNextStatus(harness.manager, 'completed');
+        const item = enqueueFile(harness.manager, 'created-file');
+
+        expect(item.createdAt).toBe(1000);
+
+        harness.advance(2000);
+        const snapshot = await completed;
+
+        expect(snapshot.createdAt).toBe(1000);
+        expect(item.createdAt).toBe(1000);
+      } finally {
+        harness.manager.cancelAllAndClear();
+        fs.rmSync(tempDir, { recursive: true, force: true });
+      }
+    });
+
+    it('stamps terminalAt when a transfer completes (FR-8)', async () => {
+      const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'prydrive-clock-completed-'));
+      const harness = createClockHarness(tempDir);
+      try {
+        const completed = waitForNextStatus(harness.manager, 'completed');
+        enqueueFile(harness.manager, 'completed-file');
+        harness.advance(2000);
+
+        const snapshot = await completed;
+        expect(snapshot.terminalAt).toBe(2000);
+      } finally {
+        harness.manager.cancelAllAndClear();
+        fs.rmSync(tempDir, { recursive: true, force: true });
+      }
+    });
+
+    it('stamps terminalAt when a transfer fails (FR-8)', async () => {
+      const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'prydrive-clock-failed-'));
+      const harness = createClockHarness(tempDir, { failing: ['failing-file'] });
+      try {
+        const failed = waitForNextStatus(harness.manager, 'failed');
+        enqueueFile(harness.manager, 'failing-file');
+        harness.advance(2500);
+
+        const snapshot = await failed;
+        expect(snapshot.terminalAt).toBe(2500);
+      } finally {
+        harness.manager.cancelAllAndClear();
+        fs.rmSync(tempDir, { recursive: true, force: true });
+      }
+    });
+
+    it('stamps terminalAt when a queued transfer and an active transfer are cancelled (FR-8)', async () => {
+      const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'prydrive-clock-cancelled-'));
+      const harness = createClockHarness(tempDir, { gateDriveItemId: 'active-file' });
+      try {
+        const active = enqueueFile(harness.manager, 'active-file');
+        await harness.activeStarted;
+        const queued = enqueueFile(harness.manager, 'queued-file');
+
+        harness.advance(3000);
+        harness.manager.cancel(queued.id);
+        expect(queued.status).toBe('cancelled');
+        expect(queued.terminalAt).toBe(3000);
+
+        harness.manager.cancel(active.id);
+        expect(active.status).toBe('cancelled');
+        expect(active.terminalAt).toBe(3000);
+      } finally {
+        harness.releaseActive();
+        harness.manager.cancelAllAndClear();
+        fs.rmSync(tempDir, { recursive: true, force: true });
+      }
+    });
+
+    it('does not stamp a terminal timestamp on transfers removed for remote deletion (FR-25, EC-23)', async () => {
+      const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'prydrive-clock-remote-'));
+      let isTrashed = false;
+      const openStream = new PassThrough();
+      openStream.write(Buffer.from('partial-bytes'));
+
+      const mockDrive = {
+        files: {
+          get: async ({ fileId, fields }: { fileId: string; fields?: string }) => {
+            if (fields?.includes('trashed')) {
+              return { data: { id: fileId, trashed: isTrashed } };
+            }
+            return { data: openStream };
+          }
+        }
+      } as unknown as drive_v3.Drive;
+      const fakeSettings = { getSettings: () => ({ defaultDownloadPath: tempDir }) };
+      const fakeTokenStorage = {
+        loadSession: async () => ({ refreshToken: 'mock-rt', email: 'a@b.com', savedAt: Date.now() })
+      };
+      const fakeGoogleClient = { getDriveClient: () => mockDrive };
+
+      const manager = new DownloadQueueManager(
+        fakeSettings as never,
+        fakeTokenStorage as never,
+        fakeGoogleClient as never,
+        () => 1000
+      );
+
+      try {
+        const item = enqueueFile(manager, 'remote-deleted-file');
+        await new Promise((r) => setTimeout(r, 20));
+
+        isTrashed = true;
+        await manager.verifyInFlightTransfers();
+
+        expect(manager.getQueue()).toEqual([]);
+        await new Promise((r) => setTimeout(r, 30));
+        expect(item.terminalAt).toBeUndefined();
+      } finally {
+        openStream.destroy();
+        manager.cancelAllAndClear();
+        fs.rmSync(tempDir, { recursive: true, force: true });
+      }
+    });
+
+    it('clears terminalAt on retry while preserving id and createdAt (FR-10, EC-2)', async () => {
+      const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'prydrive-clock-retry-'));
+      const harness = createClockHarness(tempDir, { failing: ['retry-file'] });
+      try {
+        const firstFailure = waitForNextStatus(harness.manager, 'failed');
+        const item = enqueueFile(harness.manager, 'retry-file');
+        harness.advance(2000);
+        await firstFailure;
+        expect(item.terminalAt).toBe(2000);
+
+        const originalId = item.id;
+        harness.advance(3000);
+        const secondFailure = waitForNextStatus(harness.manager, 'failed');
+
+        harness.manager.retry(item.id);
+
+        expect(item.id).toBe(originalId);
+        expect(item.createdAt).toBe(1000);
+        expect(item.terminalAt).toBeUndefined();
+
+        const secondSnapshot = await secondFailure;
+        expect(secondSnapshot.id).toBe(originalId);
+        expect(secondSnapshot.createdAt).toBe(1000);
+        expect(secondSnapshot.terminalAt).toBe(3000);
+      } finally {
+        harness.manager.cancelAllAndClear();
+        fs.rmSync(tempDir, { recursive: true, force: true });
+      }
+    });
+
+    it('rejects a retry when another entry for the same Drive item is queued or downloading (FR-11, EC-14)', async () => {
+      const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'prydrive-clock-blocked-'));
+      const gateRef = { current: false };
+      const harness = createClockHarness(tempDir, {
+        failing: ['shared-item'],
+        gateDriveItemId: 'shared-item',
+        gateRef
+      });
+      try {
+        const firstFailure = waitForNextStatus(harness.manager, 'failed');
+        const failedItem = enqueueFile(harness.manager, 'shared-item', 'shared (1).bin');
+        harness.advance(2000);
+        await firstFailure;
+        expect(failedItem.terminalAt).toBe(2000);
+
+        // A fresh attempt for the same Drive item is now active and must block the retry.
+        gateRef.current = true;
+        enqueueFile(harness.manager, 'shared-item', 'shared (2).bin');
+        await harness.activeStarted;
+
+        harness.manager.retry(failedItem.id);
+
+        expect(failedItem.status).toBe('failed');
+        expect(failedItem.terminalAt).toBe(2000);
+        expect(harness.manager.getQueue()).toHaveLength(2);
+      } finally {
+        harness.releaseActive();
+        harness.manager.cancelAllAndClear();
+        fs.rmSync(tempDir, { recursive: true, force: true });
+      }
+    });
+  });
 });
