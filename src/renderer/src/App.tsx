@@ -4,7 +4,7 @@ import type { AuthState, UserProfile, StorageQuota, LanguageCode } from '../../s
 import { getTranslation } from '../../shared/i18n/translations';
 import type { TranslationKey } from '../../shared/i18n/translations';
 import { getTechnicalIndexStrip, SWISS_CONTROL_LAYOUT } from '../../shared/theme';
-import { readStoredLanguage, writeStoredLanguage } from '../../shared/shell-state';
+import { readStoredLanguage, writeStoredLanguage, resolveAppView } from '../../shared/shell-state';
 import { resolveAuthFailure, resolveSignInPrecheck } from '../../shared/auth-notices';
 import { WelcomeScreen } from './components/auth/WelcomeScreen';
 import { AwaitingAuthModal } from './components/auth/AwaitingAuthModal';
@@ -213,8 +213,11 @@ export const App: React.FC = () => {
   };
 
   const isDark = theme === 'dark';
+  // FR-14 / EC-19: one pure decision decides whether the authenticated shell
+  // (and therefore the download modal) can be mounted at all.
+  const appView = resolveAppView(authState, Boolean(userProfile));
 
-  if (authState === 'restoring_session') {
+  if (appView === 'restoring_session') {
     return (
       <div
         data-theme={theme}
@@ -264,7 +267,7 @@ export const App: React.FC = () => {
         </div>
       )}
 
-      {authState === 'offline' ? (
+      {appView === 'offline' ? (
         <div
           className="relative flex-1 flex flex-col items-center justify-center p-6 transition-colors swiss-dot-matrix bg-[#FAF9F6] dark:bg-[#101216] text-[#111315] dark:text-[#F3F4F6] select-none overflow-hidden"
         >
@@ -336,7 +339,7 @@ export const App: React.FC = () => {
             </div>
           </div>
         </div>
-      ) : authState === 'authenticated' && userProfile ? (
+      ) : appView === 'shell' && userProfile ? (
         <AppShell
           userProfile={userProfile}
           storageQuota={quota}

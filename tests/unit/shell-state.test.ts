@@ -10,6 +10,7 @@ import {
   getQuotaProgressColorClass,
   getNavButtonStyles,
   getSidebarClasses,
+  resolveAppView,
   type ShellState
 } from '../../src/shared/shell-state';
 
@@ -146,5 +147,25 @@ describe('Shell State & Utilities (US-1 / T1 & US-3 / T3)', () => {
       expect(getSidebarClasses(true, 'dark').container).toContain('border-[#2C323D]');
       expect(getSidebarClasses(true, 'light').container).toContain('border-[#C9C6BD]');
     });
+  });
+});
+
+describe('Workspace View Resolution (Spec 014 US-1 / T4 / FR-14, EC-19)', () => {
+  it('should resolve the shell only for an authenticated profile', () => {
+    expect(resolveAppView('authenticated', true)).toBe('shell');
+    expect(resolveAppView('authenticated', false)).toBe('welcome');
+    expect(resolveAppView('unauthenticated', true)).toBe('welcome');
+    expect(resolveAppView('unauthenticated', false)).toBe('welcome');
+    expect(resolveAppView('awaiting_authorization', true)).toBe('welcome');
+    expect(resolveAppView('awaiting_authorization', false)).toBe('welcome');
+    expect(resolveAppView('restoring_session', false)).toBe('restoring_session');
+    expect(resolveAppView('restoring_session', true)).toBe('restoring_session');
+    expect(resolveAppView('offline', false)).toBe('offline');
+    expect(resolveAppView('offline', true)).toBe('offline');
+  });
+
+  it('should leave the shell for every state reachable after a disconnect', () => {
+    expect(resolveAppView('unauthenticated', false)).not.toBe('shell');
+    expect(resolveAppView('awaiting_authorization', false)).not.toBe('shell');
   });
 });

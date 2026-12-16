@@ -21,7 +21,7 @@ This specification adds an always-available **Download History action** to the t
 - **Terminal Entry:** Any entry whose status is `completed`, `failed`, or `cancelled`.
 - **Terminal Timestamp:** The moment an entry entered a terminal status. It is the ordering key for completed, failed, and cancelled entries. It is cleared when a retry returns the entry to the queue and recorded again on the next terminal transition.
 - **Queue Order:** The order in which queued entries will start, from the next to start to the last requested. An accepted retry joins Queue Order at its end.
-- **Clear History Action:** A single action that removes every entry that is terminal at the moment the action is activated, while leaving the active group untouched.
+- **Clear History Action:** A single action that removes every entry that is terminal at the moment the action is activated, while leaving the active group untouched. The removal set is fixed at that instant and is not recomputed afterwards.
 - **Top Utility Cluster:** The right-aligned group of top menu bar actions. Its fixed order is Refresh, Language, Theme, Settings, Download History, About, Disconnect; this specification inserts Download History between Settings and About.
 
 ## Functional Requirements
@@ -36,7 +36,7 @@ This specification adds an always-available **Download History action** to the t
 - **FR-9:** WHEN an entry changes status while the modal is open, THE SYSTEM SHALL move it to the section and position required by FR-3 through FR-8 by the end of the same interface update, without closing the modal, requiring a manual refresh, or resetting the modal scroll position.
 - **FR-10:** WHEN the user retries a failed entry, THE SYSTEM SHALL return that same entry to the Active Group as a new attempt placed at the end of Queue Order, after every entry already queued at that moment, preserving its identity and creation time and clearing its Terminal Timestamp; IF the retried attempt fails again, THEN it SHALL appear as the most recent Failed entry.
 - **FR-11:** IF a retry is requested for an entry whose item already has an entry in the Active Group, THEN THE SYSTEM SHALL reject the retry and keep the failed entry in the Failed section.
-- **FR-12:** THE SYSTEM SHALL provide a single Clear History Action that removes every entry that is terminal at the moment the action is activated, while leaving every downloading and queued entry unchanged; an entry that becomes terminal after activation SHALL remain in history.
+- **FR-12:** THE SYSTEM SHALL provide a single Clear History Action that removes every entry that is terminal at the moment the action is activated, while leaving every downloading and queued entry unchanged; an entry that becomes terminal after activation SHALL remain in history. The entries to remove SHALL be determined at activation and SHALL NOT be recomputed afterwards.
 - **FR-13:** WHILE no entry exists, THE SYSTEM SHALL keep the Download History action available and SHALL present a localized empty state in the modal instead of any section.
 - **FR-14:** THE SYSTEM SHALL scope Download History to the current application session: WHEN the application restarts or the user disconnects the account, THE SYSTEM SHALL present no prior history on the next sign-in or launch; WHEN the account is disconnected while the modal is open, THE SYSTEM SHALL close the modal and return to the welcome screen.
 - **FR-15:** THE SYSTEM SHALL preserve the floating transfer widget's resting presentation, hover expansion, and activation behavior independently of the new Download History action. For the purposes of this specification, hiding the widget means hiding both its resting card and its expanded hover pill.
@@ -59,7 +59,12 @@ This specification adds an always-available **Download History action** to the t
 - **NFR-4 (Visual and Accessibility Alignment):** The new action and the modal sections must follow the existing Swiss Archive visual tokens, expose a localized accessible name, and remain operable by keyboard, while the modal keeps its existing close behaviors.
 - **NFR-5 (Localization Parity):** Every new user-facing string must match the canonical strings in FR-16; a missing translation or a section left untranslated must fail the automated suite.
 - **NFR-6 (Immediate Hide Verifiability):** Widget visibility must be derivable from the current transfer statuses alone, so a fixed set of statuses can be asserted without timers, waits, a browser, or a live download; no timer may be required to reach the hidden state.
-- **NFR-7 (Automated Verifiability):** The ordering rules, hidden empty sections, retry behavior (including its end-of-queue placement), clear-history behavior, timestamp display, and immediate widget hiding must be verified by deterministic tests in the existing project test suite, with no new dependency and no CI workflow change. A test must fail if any of these behaviors regresses.
+- **NFR-7 (Complete Automated Coverage):** Every functional and non-functional requirement of this specification SHALL be exercised by at least one deterministic test in the existing project test suite, at the strongest level the environment allows:
+  - **Behavioral level:** executable logic — pure helpers, reducers, and the download queue manager — under the existing Vitest Node environment.
+  - **Rendered level:** component markup produced with `react-dom/server` in `.tsx` tests, which the explicit `tsconfig.web.json` test allowlist may include.
+  - **Contract level:** source-text assertions, allowed only for wiring and mounting invariants that cannot execute without a DOM (for example, which subtree mounts the modal), and only when they assert the invariant itself rather than an incidental implementation detail.
+
+  At behavioral or rendered level, dedicated tests SHALL cover the Clear History activation snapshot with an entry that becomes terminal afterwards and therefore survives, uncapped retention with a large entry count, separate rows after re-downloading the same item, the localized empty state, a language switch while the modal is open, several entries changing status in one update, and modal closure when the account is disconnected. A test SHALL fail if any of these behaviors regresses. No new dependency, DOM emulation, browser automation, or CI workflow change is allowed; extending the explicit `tsconfig.web.json` test allowlist is a documented configuration edit, not a dependency change.
 
 ## Edge Cases
 - **EC-1:** Two terminal entries share the same Terminal Timestamp $\rightarrow$ The entry created later is presented first, so the order is stable and reproducible.
@@ -86,6 +91,7 @@ This specification adds an always-available **Download History action** to the t
 - **EC-22:** The application launches with no transfers $\rightarrow$ The floating widget is hidden and the Download History action is still available.
 - **EC-23:** A transfer is removed because its remote item was deleted $\rightarrow$ It does not appear in any history section.
 - **EC-24:** A failed entry is retried while other entries are still queued, and the failed entry sits earlier than them in the internal transfer list $\rightarrow$ The retried attempt is presented and started after every previously queued entry, so no older queued work is overtaken.
+- **EC-25:** The session retains more entries than a single page of the modal can show at once (for example several hundred) $\rightarrow$ Every retained entry is still presented in its section with the required order; no limit, truncation, or pagination removes any of them.
 
 ## Out of Scope
 - Persisting download history to disk, across restarts, or across accounts.
@@ -93,8 +99,9 @@ This specification adds an always-available **Download History action** to the t
 - Changing how downloads are executed, retried beyond returning to the queue, cancelled, or cleaned up, or altering the position of work that is already downloading.
 - Changing the floating widget's resting presentation, hover expansion, or activation behavior, or adding new controls to it.
 - Per-section clear actions or per-entry history removal.
+- Adding a focus trap or otherwise changing how the modal traps keyboard focus; that is a behavior change beyond test coverage, and it requires its own requirement and approval.
 - A new terminal status for remotely deleted transfers; those transfers are excluded from history.
-- Any new dependency, browser automation, or change to the continuous integration workflow.
+- Any new dependency, browser automation, DOM emulation, or change to the continuous integration workflow; extending the explicit `tsconfig.web.json` test allowlist is a documented configuration edit, not a dependency change.
 
 ## Completion Criteria
 - [ ] The Download History action is visible at all times in the top utility cluster between Settings and About, including when no transfer exists.
@@ -116,6 +123,7 @@ This specification adds an always-available **Download History action** to the t
 - [ ] Remotely deleted transfers are excluded from history.
 - [ ] All new strings match the canonical English and Spanish values.
 - [ ] The full test suite and the type check pass with no new dependency and no CI workflow change.
+- [ ] Clear History fixes its removal set at activation, so an entry that becomes terminal afterwards survives, and every requirement of this specification is proven by a behavioral or rendered test, with source assertions limited to wiring and mounting invariants.
 
 ## Open Questions
 None. All ambiguities were resolved during the feature interview and the QA audit.
@@ -201,3 +209,7 @@ None. All ambiguities were resolved during the feature interview and the QA audi
     - *Question / Need:* FR-10 already required the retried attempt to rejoin at the end of Queue Order, but the implementation kept the entry in its original position in the internal transfer list, so a retry could start ahead of work queued earlier. The Spec 014 validation flagged this as the only unmet requirement, and no test covered it.
     - *Agreement:* An accepted retry is moved to the end of Queue Order — after every entry queued at that moment — while preserving its identity, creation time, and destination path and clearing its Terminal Timestamp. FR-10's normative scope remains the failed-entry retry; the cancelled-entry retry already offered by the modal follows the same queue mutation. The Active Group must present the retried entry last among queued entries, and a deterministic test must fail if the placement regresses.
     - *Why:* Queue Order is the contract users rely on when they queue several downloads; letting a retry overtake older queued work silently breaks that contract and makes the modal's Active Group order disagree with execution order.
+21. **Coverage Closure (change request):**
+    - *Question / Need:* The Spec 014 validation confirmed the feature but listed behaviors that were implemented without a test that could prove them: the Clear History activation snapshot (only a source-shape assertion), uncapped retention (inspection only), separate rows after re-downloading an item (indirect evidence), the localized empty state (no render test), a language switch with the modal open, several status changes in one update, and modal closure on disconnection (guaranteed only by unmounting the shell). The same validation flagged the absence of a focus trap, which is a behavior change rather than a coverage gap.
+    - *Agreement:* NFR-7 becomes a complete-coverage contract: every requirement is verified at behavioral or rendered level, source assertions are limited to wiring and mounting invariants, and each listed behavior gets a dedicated deterministic test. Clear History fixes its removal set at activation, so an entry that becomes terminal afterwards survives by construction. Proving modal closure requires the workspace view decision to be extracted into a pure resolver consumed by `App.tsx`, and the rendered tests require one documented `tsconfig.web.json` allowlist entry. The focus trap stays out of scope.
+    - *Why:* A green suite that only inspects source text cannot prove race, scale, localization, or lifecycle behavior; making coverage normative converts each validation observation into a regression test without adding a dependency, DOM emulation, or browser automation.

@@ -15,7 +15,9 @@ import {
   sortActiveGroup,
   sortByTerminalTimestampDesc,
   isRetryBlockedByActiveDuplicate,
-  formatTerminalTimestamp
+  formatTerminalTimestamp,
+  selectClearableTransferIds,
+  removeTransfersByIds
 } from '../../src/shared/download-helpers';
 import * as downloadHelpers from '../../src/shared/download-helpers';
 import type { DownloadTransferItem } from '../../src/shared/types';
@@ -572,5 +574,95 @@ describe('Download Pure Helpers (Spec 012 US-2 / T2 / FR-3.4, FR-4, FR-5, EC-2, 
       expect(partitioned.activeCount).toBe(2);
       expect(partitioned.hasClearable).toBe(true);
     });
+  });
+});
+
+describe('Coverage Closure — Clear History Snapshot & Retention (Spec 014 US-1 / T4 / FR-12, FR-23, EC-13, EC-25)', () => {
+  const makeItem = (
+    id: string,
+    status: DownloadTransferItem['status'],
+    extra: Partial<DownloadTransferItem> = {}
+  ): DownloadTransferItem => ({
+    id,
+    driveItemId: `drive-${id}`,
+    name: `item-${id}.pdf`,
+    isDirectory: false,
+    iconType: 'pdf',
+    status,
+    transferredBytes: 0,
+    totalBytes: 1024,
+    progressPercent: status === 'completed' ? 100 : 0,
+    destinationPath: `/downloads/item-${id}.pdf`,
+    ...extra
+  });
+
+  it('should capture only terminal ids at activation (FR-12)', () => {
+    const transfers = [
+      makeItem('completed', 'completed', { terminalAt: 10, createdAt: 1 }),
+      makeItem('failed', 'failed', { terminalAt: 20, createdAt: 2 }),
+      makeItem('cancelled', 'cancelled', { terminalAt: 30, createdAt: 3 }),
+      makeItem('downloading', 'downloading', { createdAt: 4 }),
+      makeItem('queued', 'queued', { createdAt: 5 })
+    ];
+
+    expect(selectClearableTransferIds(transfers)).toEqual(['completed', 'failed', 'cancelled']);
+  });
+
+  it('should keep an entry that becomes terminal after the ids were captured (FR-12, EC-13)', () => {
+    const transfers = [
+      makeItem('done', 'completed', { terminalAt: 10, createdAt: 1 }),
+      makeItem('active', 'downloading', { createdAt: 2 })
+    ];
+
+    const capturedIds = selectClearableTransferIds(transfers);
+    expect(capturedIds).toEqual(['done']);
+
+    // The downloading entry finishes before the removal is applied.
+    const afterTransition = [
+      makeItem('done', 'completed', { terminalAt: 10, createdAt: 1 }),
+      makeItem('active', 'completed', { terminalAt: 20, createdAt: 2 })
+    ];
+
+    const remaining = removeTransfersByIds(afterTransition, capturedIds);
+    expect(remaining.map((item) => item.id)).toEqual(['active']);
+  });
+
+  it('should remove nothing when the snapshot has no terminal entries (FR-22, EC-21)', () => {
+    const transfers = [
+      makeItem('downloading', 'downloading'),
+      makeItem('queued', 'queued')
+    ];
+
+    const capturedIds = selectClearableTransferIds(transfers);
+    expect(capturedIds).toEqual([]);
+    expect(removeTransfersByIds(transfers, capturedIds).map((item) => item.id)).toEqual([
+      'downloading',
+      'queued'
+    ]);
+  });
+
+  it('should retain every entry of a large history (FR-23, EC-25)', () => {
+    const transfers = Array.from({ length: 250 }, (_, index) =>
+      makeItem(`item-${index}`, index % 2 === 0 ? 'completed' : 'failed', {
+        createdAt: index,
+        terminalAt: index + 1
+      })
+    );
+
+    const partitioned = partitionTransfersByStatus(transfers);
+    expect(partitioned.finished).toHaveLength(125);
+    expect(partitioned.failed).toHaveLength(125);
+    expect(partitioned.inFlight).toHaveLength(0);
+
+    const retainedIds = [
+      ...partitioned.inFlight,
+      ...partitioned.failed,
+      ...partitioned.cancelled,
+      ...partitioned.finished
+    ].map((item) => item.id);
+
+    expect(retainedIds).toHaveLength(250);
+    expect(new Set(retainedIds).size).toBe(250);
+    expect(partitioned.hasClearable).toBe(true);
   });
 });

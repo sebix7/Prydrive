@@ -245,6 +245,31 @@ export function isTerminalTransferStatus(status: TransferStatus): boolean {
 }
 
 /**
+ * Ids of the entries that are terminal at this instant: the Clear History
+ * removal set, fixed at activation and never recomputed (Spec 014 FR-12, EC-13).
+ */
+export function selectClearableTransferIds(transfers: DownloadTransferItem[]): string[] {
+  return transfers
+    .filter((item) => isTerminalTransferStatus(item.status))
+    .map((item) => item.id);
+}
+
+/**
+ * Removes exactly the given ids and keeps every other entry, including entries
+ * that became terminal after the ids were captured (Spec 014 FR-12, EC-13).
+ */
+export function removeTransfersByIds(
+  transfers: DownloadTransferItem[],
+  ids: readonly string[]
+): DownloadTransferItem[] {
+  if (ids.length === 0) {
+    return transfers.slice();
+  }
+  const removalIds = new Set(ids);
+  return transfers.filter((item) => !removalIds.has(item.id));
+}
+
+/**
  * Resolves the ordering key of an entry: the Terminal Timestamp, its creation
  * time as a fallback, or null when neither exists (Spec 014 FR-8, FR-26).
  */

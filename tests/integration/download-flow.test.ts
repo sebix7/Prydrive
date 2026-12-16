@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync, readdirSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { resolve, sep as pathSep } from 'node:path';
 import { getTranslation } from '../../src/shared/i18n/translations';
 import {
   getTransferQueueSummary,
@@ -884,9 +884,11 @@ describe('Download Action Button & Row Clearance Flow (Spec 012 US-1 / T1 / FR-1
     it('should remove only terminal entries in Clear History with no persistence call (FR-12, FR-14)', () => {
       const clearStart = downloadContextSource.indexOf('const clearHistory');
       expect(clearStart).toBeGreaterThan(-1);
-      const clearBlock = downloadContextSource.slice(clearStart, clearStart + 400);
+      const clearBlock = downloadContextSource.slice(clearStart, clearStart + 600);
 
-      expect(clearBlock).toContain('isTerminalTransferStatus');
+      expect(clearBlock).toContain('selectClearableTransferIds');
+      expect(clearBlock).toContain('removeTransfersByIds');
+      expect(clearBlock).not.toContain('isTerminalTransferStatus');
       expect(clearBlock).not.toContain('window.api');
       expect(downloadContextSource).not.toContain('localStorage');
       expect(downloadContextSource).not.toContain('fileWrite');
@@ -903,6 +905,31 @@ describe('Download Action Button & Row Clearance Flow (Spec 012 US-1 / T1 / FR-1
       expect(getTranslation('es', 'transfers_section_completed')).toBe('Terminadas');
       expect(getTranslation('en', 'transfers_empty')).toBe('No downloads yet.');
       expect(getTranslation('es', 'transfers_empty')).toBe('Aún no hay descargas.');
+    });
+
+    it('should mount the modal inside AppShell and render AppShell only for the shell view (FR-14, EC-19)', () => {
+      const appSource = readFileSync(
+        resolve(__dirname, '../../src/renderer/src/App.tsx'),
+        'utf-8'
+      );
+
+      // The view decision is delegated to the pure resolver exercised in shell-state.test.ts.
+      expect(appSource).toContain('resolveAppView');
+      expect(appSource).not.toContain('DownloadQueueModal');
+      expect((appSource.match(/<AppShell/g) ?? []).length).toBe(1);
+
+      // AppShell is the only renderer file that imports or renders the modal.
+      const rendererRoot = resolve(__dirname, '../../src/renderer/src');
+      const modalConsumers = readdirSync(rendererRoot, { recursive: true })
+        .map((entry) => String(entry))
+        .filter((entry) => entry.endsWith('.tsx') || entry.endsWith('.ts'))
+        .map((entry) => resolve(rendererRoot, entry))
+        .filter((filePath) => filePath.includes(`${pathSep}transfer${pathSep}DownloadQueueModal.tsx`) === false)
+        .filter((filePath) => readFileSync(filePath, 'utf-8').includes('DownloadQueueModal'));
+
+      expect(modalConsumers.map((filePath) => filePath.replace(`${rendererRoot}${pathSep}`, ''))).toEqual([
+        `components${pathSep}shell${pathSep}AppShell.tsx`
+      ]);
     });
   });
 });

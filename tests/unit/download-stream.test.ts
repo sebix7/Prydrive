@@ -1621,5 +1621,31 @@ describe('Queued Transfer Retargeting on Folder Change (Spec 012 US-13 / T13 / F
         fs.rmSync(tempDir, { recursive: true, force: true });
       }
     });
+
+    it('keeps hundreds of queued transfers without truncation (FR-23, EC-25)', async () => {
+      const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'prydrive-clock-bulk-'));
+      const harness = createClockHarness(tempDir, { gateDriveItemId: 'bulk-0' });
+      try {
+        const active = enqueueFile(harness.manager, 'bulk-0');
+        await harness.activeStarted;
+
+        const queued: DownloadTransferItem[] = [];
+        for (let index = 1; index <= 120; index += 1) {
+          queued.push(enqueueFile(harness.manager, `bulk-${index}`));
+        }
+
+        const snapshot = harness.manager.getQueue();
+        expect(snapshot).toHaveLength(121);
+        expect(snapshot.map((item) => item.id)).toEqual([
+          active.id,
+          ...queued.map((item) => item.id)
+        ]);
+        expect(snapshot.filter((item) => item.status === 'queued')).toHaveLength(120);
+      } finally {
+        harness.releaseActive();
+        harness.manager.cancelAllAndClear();
+        fs.rmSync(tempDir, { recursive: true, force: true });
+      }
+    });
   });
 });

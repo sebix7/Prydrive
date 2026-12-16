@@ -6,7 +6,7 @@ import type {
   LanguageCode,
   RemovedDownloadNotice
 } from '../../../shared/types';
-import { upsertTransferItem, isTerminalTransferStatus } from '../../../shared/download-helpers';
+import { upsertTransferItem, selectClearableTransferIds, removeTransfersByIds } from '../../../shared/download-helpers';
 import { getTranslation } from '../../../shared/i18n/translations';
 
 export interface DownloadContextType {
@@ -184,8 +184,14 @@ export const DownloadProvider: React.FC<DownloadProviderProps> = ({
   }, []);
 
   const clearHistory = useCallback((): void => {
-    setTransfers((prev) => prev.filter((item) => !isTerminalTransferStatus(item.status)));
-  }, []);
+    // FR-12 / EC-13: the removal set is fixed at activation, so an entry that
+    // becomes terminal afterwards survives even if the updater runs later.
+    const removalIds = selectClearableTransferIds(transfers);
+    if (removalIds.length === 0) {
+      return;
+    }
+    setTransfers((prev) => removeTransfersByIds(prev, removalIds));
+  }, [transfers]);
 
   const openQueueModal = useCallback((): void => {
     setIsQueueModalOpen(true);

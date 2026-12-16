@@ -35,3 +35,20 @@
     1. *End-of-Queue Placement After an Accepted Retry (FR-10, EC-24, CR-1)*: With B downloading, C queued, and A failed while sitting earlier in the internal list, retrying A yields the internal order B, C, A, and `partitionTransfersByStatus` presents A last among the queued entries, so execution order and the modal's Active Group agree.
     2. *Identity, Creation, and Terminal Timestamp Across the Move (FR-10)*: The moved entry keeps the same `id`, `driveItemId`, and `createdAt`, has `terminalAt` cleared by the retry, and is re-stamped when the retried attempt fails again.
     3. *Removed Retry Attempts Are Ignored (FR-10, FR-11)*: A retry rejected by the duplicate guard leaves the queue order untouched, and retrying an unknown or still active transfer changes nothing.
+
+- [x] **T4. Coverage closure, behavioral: fix the Clear History snapshot, prove uncapped retention, and resolve the workspace view from auth state.** US-1 (FR-12, FR-14, FR-23, NFR-7, EC-13, EC-19, EC-25)
+  - Depends on: T1
+  - Done when: `clearHistory` captures the terminal ids from the activation snapshot with `selectClearableTransferIds` and removes exactly those through `removeTransfersByIds`, so an entry that becomes terminal afterwards survives; a large history and a large queued set pass through partition and queue without truncation; `resolveAppView` maps every `AuthState` (with and without a profile) to `restoring_session`, `offline`, `shell`, or `welcome`, `App.tsx` consumes it, and `AppShell` remains the only mount point of the modal so disconnection provably discards it; and `pnpm test` plus `pnpm run typecheck` pass with no new dependency and no CI change.
+  - Test Scenarios:
+    1. *Clear History Activation Snapshot (FR-12, EC-13)*: A fixture with completed, failed, cancelled, downloading, and queued entries yields only the three terminal ids; capturing them, flipping an active entry to completed, and removing leaves the late entry in place while the captured ones disappear.
+    2. *Uncapped Retention (FR-23, EC-25)*: About 250 fixed entries keep every id, count, and section order through `partitionTransfersByStatus`, and roughly 120 queued transfers survive `getQueue()` in queue order with the active stream gated.
+    3. *Workspace View After Disconnection (FR-14, EC-19)*: The resolver returns `shell` only for an authenticated state with a profile, returns `welcome` for every state reachable after disconnecting, and the integration suite confirms the modal is imported only by `AppShell`, which `App.tsx` renders exclusively in the `shell` view.
+
+- [x] **T5. Coverage closure, rendered: verify the download modal with `react-dom/server`.** US-1 (FR-13, FR-24, NFR-5, NFR-7, EC-8, EC-15, EC-18)
+  - Depends on: T4
+  - Done when: `tests/unit/download-modal-verification.test.tsx` renders the modal with `renderToStaticMarkup` and is added to the `tsconfig.web.json` allowlist, covering the localized empty state with a disabled Clear History, two separate rows after re-downloading the same item, identical section structure and localized labels in English and Spanish, and the placement of several entries changing status in one update; no DOM emulation, Testing Library, new dependency, or CI change is introduced; and `pnpm test` plus `pnpm run typecheck` pass.
+  - Test Scenarios:
+    4. *Localized Empty State (FR-13, EC-4, EC-21)*: An empty list renders `download-queue-empty` with the canonical string in both languages, no section test ids, and a visible but disabled Clear History action.
+    5. *Separate Re-Download Rows (FR-24, EC-18)*: Two entries sharing a `driveItemId` but with different ids and terminal times render as two rows with two distinct terminal timestamps.
+    6. *Language Switch With the Modal Open (EC-8, NFR-5)*: The same list rendered in English and Spanish keeps an identical section order and row count while every label and timestamp prefix follows the selected language.
+    7. *Simultaneous Status Changes (EC-15, FR-3, FR-9)*: A list where several entries already hold terminal statuses plus queued ones renders each entry in its own section, in the required order, in a single render pass.

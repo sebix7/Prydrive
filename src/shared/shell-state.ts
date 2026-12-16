@@ -1,11 +1,12 @@
 import { APP_VERSION, APP_NAME, RAW_VERSION } from './version';
-import type { LanguageCode, ThemeMode } from './types';
+import type { AuthState, LanguageCode, ThemeMode } from './types';
 
 export { APP_VERSION, APP_NAME, RAW_VERSION };
 
 export type ActiveNavTab = 'prydrive' | 'google-drive';
 export type ActiveMenu = 'options' | 'help' | null;
 export type OptionsSubmenu = 'language' | 'theme' | null;
+export type AppView = 'restoring_session' | 'offline' | 'shell' | 'welcome';
 
 export interface ShellState {
   activeNav: ActiveNavTab;
@@ -570,6 +571,26 @@ export interface SignInAdmissionState {
  */
 export function canStartSignIn({ disabled, isClicking }: SignInAdmissionState): boolean {
   return !disabled && !isClicking;
+}
+
+/**
+ * Maps the authentication state to the rendered application view
+ * (Spec 014 FR-14, EC-19).
+ *
+ * `shell` is the only view that mounts `AppShell`, and therefore the only view
+ * that can mount the download modal, so disconnecting provably discards it.
+ */
+export function resolveAppView(authState: AuthState, hasProfile: boolean): AppView {
+  switch (authState) {
+    case 'restoring_session':
+      return 'restoring_session';
+    case 'offline':
+      return 'offline';
+    case 'authenticated':
+      return hasProfile ? 'shell' : 'welcome';
+    default:
+      return 'welcome';
+  }
 }
 
 /** Storage key holding the active interface language. */

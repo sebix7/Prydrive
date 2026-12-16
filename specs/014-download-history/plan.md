@@ -10,6 +10,7 @@
 | New IPC channels / preload methods | None (see decision D2) |
 | Persistence | None. History stays in React state only (FR-14, NFR-3) |
 | Main-process touch | Yes: `download-queue-manager.ts`. A `pnpm run dev` restart is mandatory after implementation |
+| Configuration touch | One allowlist entry in `tsconfig.web.json` for the rendered test file (CR-2). Configuration changes also require a `pnpm run dev` restart |
 
 This plan supersedes the following normative rules of Spec 012, as declared by Spec 014 FR-17 and changelog decisions 6 and 11:
 
@@ -21,6 +22,8 @@ This plan supersedes the following normative rules of Spec 012, as declared by S
 | FR-12 string values for the active/completed section titles, empty state, and clear action | FR-16 — canonical strings below, including `transfers_clear_history` |
 
 Spec 014 change request CR-1 (approved 2026-12-16, changelog decision 20) tightens FR-10: an accepted retry must rejoin at the end of Queue Order. It adds no scope beyond `retry()` ordering, the resulting Active Group position, and its deterministic test (D12).
+
+Spec 014 change request CR-2 (approved 2026-12-16, changelog decision 21) closes the coverage gaps reported by validation. It adds behavioral tests for the Clear History activation snapshot, uncapped retention, and the workspace-view decision; rendered tests for the empty state, separate re-download rows, a language switch, and simultaneous transitions; and one `tsconfig.web.json` allowlist entry for the rendered test. Runtime behavior changes only where FR-12 already required the activation snapshot (decisions D13–D15, sections 6.G and 6.H).
 
 ---
 
@@ -40,8 +43,10 @@ Spec 014 change request CR-1 (approved 2026-12-16, changelog decision 20) tighte
     - `inFlight` → `sortActiveGroup` (FR-4).
     - `failed`, `cancelled`, `finished` → `sortByTerminalTimestampDesc` (FR-5, FR-6, FR-7).
     - `hasClearable` → `failed.length + cancelled.length + finished.length > 0` (FR-12, FR-22). Today it omits `failed`, which would leave "Clear history" disabled while the Failed section is populated.
-  - **Add the ordering and presentation helpers** described in section 2.
+  - **Add the ordering, presentation, and Clear History helpers** described in section 2: `resolveTerminalTimestamp`, `sortActiveGroup`, `sortByTerminalTimestampDesc`, `isRetryBlockedByActiveDuplicate`, `formatTerminalTimestamp`, `selectClearableTransferIds`, and `removeTransfersByIds`. The last two make FR-12's activation snapshot explicit, instead of filtering live statuses inside the state updater (EC-13).
   - `getTransferQueueSummary` is left untouched: it still feeds the hover pill. With FR-17 the terminal branches become unreachable, but they are presentation code preserved by FR-15 and removing them is out of scope.
+- `src/shared/shell-state.ts`
+  - **Add `resolveAppView(authState, hasProfile)`**: the single pure decision mapping the authentication state to the rendered workspace view (`restoring_session`, `offline`, `shell`, `welcome`). `App.tsx` consumes it, so "the modal is gone after disconnect" becomes an executable assertion instead of an inferred one (FR-14, EC-19).
 - `src/shared/i18n/translations.ts`
   - **Add** `menu_download_history`: `'Download history'` / `'Historial de descargas'` (FR-16).
   - **Rename** `transfers_clear_completed` → `transfers_clear_history`: `'Clear history'` / `'Limpiar historial'` (FR-16). The old label ("Clear completed") no longer describes the behavior because failed entries are cleared too.
@@ -75,8 +80,10 @@ Spec 014 change request CR-1 (approved 2026-12-16, changelog decision 20) tighte
   - Rename the modal prop wiring `onClearCompleted` → `onClearHistory`.
 - `src/renderer/src/context/DownloadContext.tsx`
   - Rename `clearCompleted` → `clearHistory` in `DownloadContextType`, the default context, and the provider.
-  - Filter out every terminal status — `completed`, `failed`, and `cancelled` — in one pass (FR-12). `downloading` and `queued` entries are never filtered (EC-3).
-  - No IPC call and no new state: the array filter runs on the state snapshot captured at activation, so an entry that becomes terminal afterwards survives (FR-12, EC-13).
+  - Compute `selectClearableTransferIds(transfers)` from the snapshot captured by the callback (the activation instant) and apply `setTransfers((prev) => removeTransfersByIds(prev, ids))`. Active and queued entries are never removed (EC-3), and an entry that becomes terminal after activation survives because its id is not in the captured set (FR-12, EC-13).
+  - No IPC call and no new state.
+- `src/renderer/src/App.tsx`
+  - Replace the inline `authState === 'restoring_session'`, `'offline'`, and `'authenticated' && userProfile` comparisons with a `resolveAppView(...)` switch. The rendering stays identical, but `AppShell` — and therefore the modal — is produced by exactly one view, so disconnection provably discards it (FR-14, EC-19).
 - `src/renderer/src/components/transfer/DownloadQueueModal.tsx`
   - Prop rename `onClearCompleted` → `onClearHistory`; keep every other prop.
   - `partitionTransfersByStatus` already returns the sorted sections; the render order stays Active → Failed → Cancelled → Completed and `renderSection` already returns `null` for empty sections (FR-3, EC-20). Add `data-testid={\`download-queue-section-${titleKey}\`}` to each section header for source and SSR assertions.
@@ -101,7 +108,7 @@ Spec 014 change request CR-1 (approved 2026-12-16, changelog decision 20) tighte
 
 ### E. Automated Tests (`tests/`)
 
-Detailed in section 6. No new `.tsx` test file is created: `tsconfig.web.json` only type-checks an explicit allowlist of `.tsx` tests, and every new assertion is either pure logic or a source/SSR contract, consistent with Specs 001 and 012.
+Detailed in section 6. Two levels are used (NFR-7): executable logic stays in `.ts` suites, while the download modal is also verified at rendered level in the new `tests/unit/download-modal-verification.test.tsx`, which **must be added to the explicit `tsconfig.web.json` allowlist** (`tsconfig.node.json` excludes `tests/**/*.tsx`). The Vitest include pattern already matches `.tsx`, so no test-runner configuration changes. Source-text assertions remain only for wiring and mounting invariants.
 
 ---
 
@@ -151,6 +158,35 @@ export function formatTerminalTimestamp(
   timestamp: number | null | undefined,
   now?: number
 ): string;
+
+/**
+ * Ids of the entries that are terminal at this instant: the Clear History
+ * removal set, fixed at activation and never recomputed (FR-12, EC-13).
+ */
+export function selectClearableTransferIds(
+  transfers: DownloadTransferItem[]
+): string[];
+
+/**
+ * Removes exactly the given ids and keeps every other entry, including entries
+ * that became terminal after the ids were captured (FR-12, EC-13).
+ */
+export function removeTransfersByIds(
+  transfers: DownloadTransferItem[],
+  ids: readonly string[]
+): DownloadTransferItem[];
+
+// src/shared/shell-state.ts
+
+/**
+ * Maps the current authentication state to the rendered workspace view.
+ * `shell` is the only view that mounts AppShell and therefore the modal
+ * (FR-14, EC-19).
+ */
+export function resolveAppView(
+  authState: AuthState,
+  hasProfile: boolean
+): 'restoring_session' | 'offline' | 'shell' | 'welcome';
 ```
 
 `DownloadQueueManager` (private surface added):
@@ -284,6 +320,36 @@ PROCEDURE isRetryBlockedByActiveDuplicate(transfers, target):   # Renderer mirro
 
 Main is authoritative; the Renderer mirror only disables the control so the rejection is never a silent no-op.
 
+### E. Clear History activation snapshot (Renderer, FR-12)
+
+```text
+ON clearHistory():
+    ids = selectClearableTransferIds(transfers)          # snapshot at activation
+    setTransfers(prev => removeTransfersByIds(prev, ids))
+
+PROCEDURE selectClearableTransferIds(transfers):
+    RETURN transfers.filter(isTerminalTransferStatus).map(item => item.id)
+
+PROCEDURE removeTransfersByIds(prev, ids):
+    RETURN prev.filter(item => NOT ids.includes(item.id))
+    # No status is read inside the updater, so an entry that turned terminal
+    # after activation is absent from ids and survives (EC-13).
+```
+
+### F. Workspace view decision (shared, FR-14)
+
+```text
+resolveAppView(authState, hasProfile):
+    SWITCH authState:
+        'restoring_session'      -> 'restoring_session'
+        'offline'                -> 'offline'
+        'authenticated'          -> hasProfile ? 'shell' : 'welcome'
+        'unauthenticated'        -> 'welcome'
+        'awaiting_authorization' -> 'welcome'
+```
+
+`App.tsx` mounts `AppShell` — and therefore the download modal — only for the `shell` view. Because `awaiting_authorization` is rendered by the welcome view's own awaiting modal, the mapping preserves current behavior while making disconnection provably discard the modal (FR-14, EC-19).
+
 ---
 
 ## 4. Interface Design and Visual Palette Contract
@@ -342,6 +408,9 @@ Always rendered in the authenticated workspace, regardless of transfer count (FR
 | D10 | Retry rejection enforced in Main, mirrored as a disabled control | UI-only disabling | Main is the only authority that can guarantee FR-11 against a stale Renderer snapshot; the mirror prevents a silent no-op. |
 | D11 | Mark `Spec 012` rules as superseded inside its own spec file | Rely on Spec 014's changelog only | Two approved specs with contradictory normative rules would make the "spec is the single source of truth" principle ambiguous. Annotating 012 without changing its intent keeps history explicit. |
 | D12 | Move the retried entry to the end of the internal queue array (CR-1) | Add a `queuedAt`/`retrySeq` field and sort by it during selection | The append-only array is already the single source of Queue Order for both `processQueue()` and `partitionTransfersByStatus()`. Moving the reference keeps one source of truth, needs no schema change, and fixes execution order and the modal's Active Group in one step (FR-10, FR-4, EC-24). |
+| D13 | Capture the Clear History removal set as ids at activation (CR-2) | Filter by live status inside `setTransfers(prev => …)` | The updater sees whatever status `prev` holds when it runs, so a transfer that finishes in between would be deleted even though it was active at activation (EC-13). Capturing ids makes FR-12's boundary explicit and provable with a pure helper. |
+| D14 | Extract the workspace view decision into `resolveAppView` (CR-2) | Prove modal closure only with source-text assertions | A pure resolver can be exercised for every `AuthState`, including the disconnect transition, and combined with the fact that `AppShell` is the only mount point of the modal it turns a lifecycle promise into an executable test (FR-14, EC-19). |
+| D15 | Verify the modal at rendered level with `react-dom/server` (CR-2) | Keep asserting modal markup through source text | Rendered markup proves empty-state and row composition, localization, and simultaneous transitions without a DOM, a new dependency, or browser automation, matching the approach already approved for Spec 001 (NFR-7). |
 
 ---
 
@@ -416,11 +485,42 @@ Rewrite the obsolete FR-6.3 case and add two `describe` blocks:
 
 Extend `should render top-right utility cluster in sequence …` to assert the full order `Refresh → LanguageToggle → ThemeToggle → settings-btn → download-history-btn → about-btn → topbar-disconnect-btn` using `indexOf` positions, keeping every existing assertion (FR-1, decision 11).
 
-### F. Typing and regression gates
+### F. Behavioral coverage additions (US-1 / T4, CR-2)
 
-- `pnpm run typecheck` must stay at 0 errors after the `completedAt` → `terminalAt` rename (only `download-queue-manager.ts` and `DownloadQueueModal.tsx` referenced it).
+`tests/unit/download-helpers.test.ts` — new `describe('Coverage Closure — Clear History Snapshot & Retention (Spec 014 US-1 / T4 / FR-12, FR-23, EC-13, EC-25)')`:
+
+1. `captures only terminal ids at activation` — a completed, a failed, a cancelled, a downloading, and a queued entry yield exactly the three terminal ids (FR-12).
+2. `keeps an entry that becomes terminal after the ids were captured` — capture the ids, flip an active entry to completed, then remove: the late entry survives and the captured ones are gone (FR-12, EC-13).
+3. `removes nothing when the snapshot has no terminal entries` (FR-22, EC-21).
+4. `retains every entry of a large history` — about 250 fixed entries through `partitionTransfersByStatus`: every id is present, counts match, and each section keeps its order (FR-23, EC-25).
+
+`tests/unit/download-stream.test.ts` — inside the existing Spec 014 describe:
+
+5. `keeps hundreds of queued transfers without truncation` — gate the first transfer, enqueue about 120 more, and assert `getQueue()` returns all of them in queue order (FR-23, EC-25).
+
+`tests/unit/shell-state.test.ts` — extend the existing pure-state suite:
+
+6. `resolves the shell only for an authenticated profile` — full truth table over the five `AuthState` values with and without a profile; only `('authenticated', true)` yields `shell`, and every state reachable after a disconnect yields `welcome` (FR-14, EC-19).
+
+`tests/integration/download-flow.test.ts` — contract level only, for invariants that cannot execute without a DOM:
+
+7. `mounts the modal inside AppShell and AppShell only in the shell view` — the modal is imported by `AppShell` alone, and `App.tsx` renders `AppShell` under the `shell` branch of the resolver (FR-14, EC-19).
+
+### G. `tests/unit/download-modal-verification.test.tsx` (US-1 / T5, CR-2)
+
+New rendered-level suite using `react-dom/server` (`renderToStaticMarkup`), no DOM emulation and no new dependency. It must be added to the `tsconfig.web.json` allowlist.
+
+1. `renders the localized empty state and no sections` — both languages over an empty list: `download-queue-empty`, no `download-queue-section-*`, Clear History present and disabled (FR-13, FR-22, EC-4, EC-21).
+2. `renders two separate rows after re-downloading the same item` — same `driveItemId` with different ids and terminal times yields two rows and two `transfer-terminal-time-<id>` spans (FR-24, EC-18).
+3. `keeps the section structure when the language changes` — EN and ES over the same list produce the same section order and row count with localized labels (EC-8, NFR-5).
+4. `places every entry of a simultaneous multi-status update` — a list where several entries already hold terminal statuses plus queued ones renders each entry in its own section, in the required order (EC-15, FR-3, FR-9).
+
+### H. Typing and regression gates
+
+- `pnpm run typecheck` must stay at 0 errors after the `completedAt` → `terminalAt` rename (only `download-queue-manager.ts` and `DownloadQueueModal.tsx` referenced it), after the `resolveAppView` extraction, and with the new `.tsx` test inside the `tsconfig.web.json` allowlist.
 - `pnpm test` must stay fully green before advancing to either task (Constitution Principle 4).
-- No test may use fake timers or `sleep`: visibility and ordering are proved with fixed inputs.
+- No test may use fake timers or `sleep`: visibility and ordering are proved with fixed inputs, and the rendered suite uses `renderToStaticMarkup` only.
+- The rendered suite must not import Node APIs into renderer code and must not add `jsdom` or Testing Library (NFR-7).
 
 ---
 
@@ -439,20 +539,20 @@ Extend `should render top-right utility cluster in sequence …` to assert the f
 | FR-9 (same-update repositioning, no scroll reset) | `DownloadQueueModal.tsx` (no scroll writes, keyed rows) | `download-flow.test.ts` §D (source assertions) |
 | FR-10 (retry same entry, keep identity, clear stamp, rejoin at queue end) | `download-queue-manager.ts` `retry` | `download-stream.test.ts` §B #6, #9, #10, `download-helpers.test.ts` #2 |
 | FR-11 (reject duplicate retry) | `download-queue-manager.ts` admission guard, `isRetryBlockedByActiveDuplicate` | `download-stream.test.ts` §B #7, #8, `download-helpers.test.ts` #13 |
-| FR-12 (single clear, terminal only, survivors) | `DownloadContext.tsx` `clearHistory`, `hasClearable` | `download-flow.test.ts` §D, `download-helpers.test.ts` #12 |
-| FR-13 (empty state, action stays) | `DownloadQueueModal.tsx`, `translations.ts` | `translations.test.ts` §C, `download-flow.test.ts` §D |
-| FR-14 (session scope, disconnect closes modal) | `DownloadContext.tsx` (no persistence), `AppShell.tsx` (modal lives inside the authenticated shell) | `download-flow.test.ts` §D, `download-helpers.test.ts` (no storage helper added) |
+| FR-12 (single clear, terminal only, activation snapshot) | `DownloadContext.tsx` `clearHistory`, `selectClearableTransferIds`, `removeTransfersByIds`, `hasClearable` | `download-helpers.test.ts` §F #1–#3, #12, `download-flow.test.ts` §D |
+| FR-13 (empty state, action stays) | `DownloadQueueModal.tsx`, `translations.ts` | `download-modal-verification.test.tsx` §G #1, `translations.test.ts` §C |
+| FR-14 (session scope, disconnect closes modal) | `DownloadContext.tsx` (no persistence), `resolveAppView` + `App.tsx`, `AppShell.tsx` (only mount point of the modal) | `shell-state.test.ts` §F #6, `download-flow.test.ts` §F #7 and §D |
 | FR-15 (widget presentation preserved) | `FloatingTransferTrigger.tsx` | `download-flow.test.ts` §D (unchanged 012 presentation assertions) |
 | FR-16 (canonical bilingual strings) | `translations.ts` | `translations.test.ts` §C, `download-flow.test.ts` §D |
 | FR-17 / FR-19 / FR-20 (immediate hide, immediate show, hidden at launch) | `FloatingTransferTrigger.tsx` derived visibility, `hasInFlightTransfers` | `download-flow.test.ts` §D, `download-helpers.test.ts` (grace constant removed) |
 | FR-18 (hiding never disturbs the modal) | `DownloadQueueModal.tsx`, `FloatingTransferTrigger.tsx` (no modal coupling) | `download-flow.test.ts` §D |
 | FR-21 (terminal time formatting) | `formatTerminalTimestamp`, modal rows | `download-helpers.test.ts` #14, #15 |
 | FR-22 (clear always visible, disabled when empty) | `DownloadQueueModal.tsx` + `hasClearable` | `download-helpers.test.ts` #12, `download-flow.test.ts` §D |
-| FR-23 (uncapped history) | No cap introduced anywhere; `upsertTransferItem` untouched | `download-helpers.test.ts` (existing upsert case) |
-| FR-24 (re-download creates a separate entry) | `enqueue` always appends a new id | `download-stream.test.ts` (existing dedup suite still green) |
+| FR-23 (uncapped history) | No cap introduced anywhere; `upsertTransferItem` untouched | `download-helpers.test.ts` §F #4, `download-stream.test.ts` §F #5 |
+| FR-24 (re-download creates a separate entry) | `enqueue` always appends a new id | `download-modal-verification.test.tsx` §G #2, `download-stream.test.ts` (existing dedup suite still green) |
 | FR-25 (remote deletion excluded) | `verifyInFlightTransfers` (no `markTerminal`) | `download-stream.test.ts` §B #5 |
 | FR-26 (missing timestamps, clock moves back) | `resolveTerminalTimestamp`, comparator | `download-helpers.test.ts` #7, #8, #9 |
-| NFR-1 / NFR-7 (deterministic, automated) | Pure helpers + injected clock | §A–§E |
+| NFR-1 / NFR-7 (deterministic, automated) | Pure helpers + injected clock; coverage levels in §F/§G | §A–§G |
 | NFR-2 (live responsiveness, no polling) | Derived ordering during render | `download-flow.test.ts` §D |
 | NFR-3 (session-only) | No storage code added | `download-flow.test.ts` §D |
 | NFR-4 (visual/accessibility alignment) | `MenuBar.tsx` classes, localized `aria-label` | `download-flow.test.ts` §D |
@@ -465,10 +565,18 @@ Extend `should render top-right utility cluster in sequence …` to assert the f
 | :--- | :--- | :--- | :--- |
 | **T1** | US-1 | Top utility cluster action, ordered sections, terminal timestamps, retry admission, clear history, canonical strings | — |
 | **T2** | US-2 | Immediate floating widget hiding/reappearance with the grace period removed | T1 |
+| **T3** | US-1 | CR-1: an accepted retry rejoins at the end of Queue Order | T1 |
+| **T4** | US-1 | CR-2 behavioral coverage: Clear History activation snapshot, uncapped retention, workspace view resolver | T1 |
+| **T5** | US-1 | CR-2 rendered coverage of the download modal plus the `tsconfig.web.json` allowlist entry | T4 |
 
 ```mermaid
 flowchart TD
     T1["T1 — Download History Access, Ordering & Clear (US-1)"] --> T2["T2 — Immediate Widget Hiding (US-2)"]
+    T1 --> T3["T3 — Retry Queue Placement (US-1, CR-1)"]
+    T1 --> T4["T4 — Behavioral Coverage Closure (US-1, CR-2)"]
+    T4 --> T5["T5 — Rendered Modal Coverage (US-1, CR-2)"]
 ```
 
 T2 is logically independent of T1's behavior, but it edits the same two files (`src/shared/download-helpers.ts` and `tests/unit/download-helpers.test.ts`, where the grace constant is removed and the timer test is rewritten) plus the same integration test file. Sequencing T2 after T1 keeps each task a clean vertical slice with no overlapping diffs.
+
+T3, T4, and T5 are corrective tasks that amend US-1 without reopening a published task, the same exception documented for earlier change requests. T4 lands the executable refactors and their behavioral tests; T5 depends on T4 because the rendered suite asserts the markup produced after those refactors and owns the single `tsconfig.web.json` allowlist entry.
