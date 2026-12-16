@@ -27,3 +27,11 @@
     4. *Modal Safety While Hiding (FR-18, EC-9, EC-10, EC-12)*: Verify that the modal stays open with its scroll position intact when the last active transfer completes, fails, or is cancelled, and that opening the modal from the top cluster while only terminal entries remain keeps the widget hidden while the full history is presented.
     5. *Preserved Widget Presentation (FR-15, NFR-4)*: Verify the resting `w-10 h-10` card at `bottom-3 right-3`, the `w-[260px]` hover expansion with filename, queue counter, percentage, and progress bar, the Drive emblem badge, and the `onClick` handler all remain intact.
     6. *Explorer Wiring (FR-15)*: Verify `FileExplorer.tsx` still mounts `FloatingTransferTrigger` inside the explorer canvas with `onClick={openQueueModal}` and no longer passes `isModalOpen`.
+
+- [x] **T3. Change request CR-1: place a retried entry at the end of Queue Order (amends US-1).** US-1 (FR-10, FR-4, NFR-7, EC-24)
+  - Depends on: T1
+  - Done when: `DownloadQueueManager.retry` moves the accepted entry to the end of the internal queue array, after every entry that was already queued at that moment, so `processQueue` starts it last and `partitionTransfersByStatus` presents it last among queued entries; the move preserves `id`, `driveItemId`, `createdAt`, and `destinationPath`, clears `terminalAt`, resets the attempt counters, and still honors the FR-11 admission guard; a deterministic test fails if the placement regresses; and `pnpm test` plus `pnpm run typecheck` pass with no new dependency and no CI change.
+  - Test Scenarios:
+    1. *End-of-Queue Placement After an Accepted Retry (FR-10, EC-24, CR-1)*: With B downloading, C queued, and A failed while sitting earlier in the internal list, retrying A yields the internal order B, C, A, and `partitionTransfersByStatus` presents A last among the queued entries, so execution order and the modal's Active Group agree.
+    2. *Identity, Creation, and Terminal Timestamp Across the Move (FR-10)*: The moved entry keeps the same `id`, `driveItemId`, and `createdAt`, has `terminalAt` cleared by the retry, and is re-stamped when the retried attempt fails again.
+    3. *Removed Retry Attempts Are Ignored (FR-10, FR-11)*: A retry rejected by the duplicate guard leaves the queue order untouched, and retrying an unknown or still active transfer changes nothing.

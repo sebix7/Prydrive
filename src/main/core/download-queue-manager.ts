@@ -510,6 +510,13 @@ export class DownloadQueueManager {
       item.warning = undefined;
       item.transferredBytes = 0;
       item.progressPercent = 0;
+      // FR-10 / CR-1 (EC-24): an accepted retry rejoins Queue Order after every entry
+      // that is already queued, so execution order and the Active Group agree.
+      const currentIndex = this.queue.indexOf(item);
+      if (currentIndex !== -1 && currentIndex !== this.queue.length - 1) {
+        this.queue.splice(currentIndex, 1);
+        this.queue.push(item);
+      }
       this.emitProgress(item);
       this.ensureMonitoringTimer();
       void this.processQueue();

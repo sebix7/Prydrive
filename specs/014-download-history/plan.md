@@ -20,6 +20,8 @@ This plan supersedes the following normative rules of Spec 012, as declared by S
 | FR-10 — cluster order `Refresh → Language → Theme → Settings → About → Disconnect` | FR-1 — `Refresh → Language → Theme → Settings → Download History → About → Disconnect` |
 | FR-12 string values for the active/completed section titles, empty state, and clear action | FR-16 — canonical strings below, including `transfers_clear_history` |
 
+Spec 014 change request CR-1 (approved 2026-12-16, changelog decision 20) tightens FR-10: an accepted retry must rejoin at the end of Queue Order. It adds no scope beyond `retry()` ordering, the resulting Active Group position, and its deterministic test (D12).
+
 ---
 
 ## 1. Files and Responsibilities
@@ -57,7 +59,7 @@ This plan supersedes the following normative rules of Spec 012, as declared by S
   - **`markTerminal` (new private method)**: the single transition helper described in section 3.A. It guards against double-stamping the same attempt and is used by every terminal transition.
   - **`processQueue`**: `completed`, `failed`, and the abort/cancel branch inside the `finally` path all go through `markTerminal` before `emitProgress`, so the Renderer never receives a terminal entry without a Terminal Timestamp.
   - **`cancel(transferId)`**: `markTerminal(item, 'cancelled')` for both `downloading` and `queued` entries, before the emit.
-  - **`retry(transferId)`**: add the FR-11 admission guard and clear `terminalAt` (section 3.D). `createdAt`, `id`, `driveItemId`, `exportMimeType`, and the destination path are preserved (FR-10).
+  - **`retry(transferId)`**: add the FR-11 admission guard, clear `terminalAt`, and move the entry to the end of the queue so it rejoins after every queued entry (FR-10, EC-24, CR-1) (section 3.D). `createdAt`, `id`, `driveItemId`, `exportMimeType`, and the destination path are preserved (FR-10).
   - **`verifyInFlightTransfers`**: unchanged behavior, but explicitly does **not** call `markTerminal`. Those entries are removed from the queue and suppressed by `removedTransferIds`, so they must never reach history (FR-25, EC-23).
   - `clearCompleted()` is dead code (no caller) and stays untouched: adding a clear-history IPC is rejected in decision D2.
 - No changes to `src/main/ipc/download-ipc.ts`, `src/main/index.ts`, `src/preload/index.ts`, or `src/preload/index.d.ts`.
@@ -196,6 +198,7 @@ ON retry(transferId):
     IF admissionRejected(transferId) THEN RETURN            # section 3.D
     item.status = 'queued'
     item.terminalAt = undefined                              # FR-10: new attempt, no timestamp
+    QUEUE.moveToEnd(item)                                    # CR-1: rejoin after every queued entry (FR-10, EC-24)
     item.error = undefined; item.warning = undefined
     item.transferredBytes = 0; item.progressPercent = 0
     emitProgress(item); ensureMonitoringTimer(); processQueue()
@@ -338,6 +341,7 @@ Always rendered in the authenticated workspace, regardless of transfer count (FR
 | D9 | `ClockArrowDown` as the action glyph | `History` (clock with a counter-clockwise arrow) or a composed icon badge | FR-1 asks for a clock with a downward arrow; `lucide-react@0.453.0` ships that exact icon, so no custom SVG or extra composition is required (Principle 3). |
 | D10 | Retry rejection enforced in Main, mirrored as a disabled control | UI-only disabling | Main is the only authority that can guarantee FR-11 against a stale Renderer snapshot; the mirror prevents a silent no-op. |
 | D11 | Mark `Spec 012` rules as superseded inside its own spec file | Rely on Spec 014's changelog only | Two approved specs with contradictory normative rules would make the "spec is the single source of truth" principle ambiguous. Annotating 012 without changing its intent keeps history explicit. |
+| D12 | Move the retried entry to the end of the internal queue array (CR-1) | Add a `queuedAt`/`retrySeq` field and sort by it during selection | The append-only array is already the single source of Queue Order for both `processQueue()` and `partitionTransfersByStatus()`. Moving the reference keeps one source of truth, needs no schema change, and fixes execution order and the modal's Active Group in one step (FR-10, FR-4, EC-24). |
 
 ---
 
@@ -381,6 +385,7 @@ New `describe('Terminal Timestamps, Ordering Metadata & Retry Admission (Spec 01
 7. `rejects a retry when another entry for the same Drive item is queued or downloading` — queue snapshot unchanged, failed entry keeps its status and timestamp (FR-11, EC-14).
 8. `allows a retry when no other entry for the item is active` (FR-11 happy path).
 9. `re-stamps terminalAt on the second failure of the same entry` (FR-10, EC-2).
+10. `places a retried entry after every entry that was already queued` — with B downloading and C queued, retrying a failed A yields queue order B, C, A and presents A last among queued entries, proving execution order and modal order agree (FR-10, EC-24, CR-1).
 
 ### C. `tests/unit/translations.test.ts` (US-1 / T1)
 
@@ -432,7 +437,7 @@ Extend `should render top-right utility cluster in sequence …` to assert the f
 | FR-5 / FR-6 / FR-7 (terminal sections newest first) | `sortByTerminalTimestampDesc` + `partitionTransfersByStatus` | `download-helpers.test.ts` #3, #4, #5 |
 | FR-8 (terminal timestamp, creation tie-break) | `download-queue-manager.ts` (`markTerminal`, `createdAt`), `download-helpers.ts` (`resolveTerminalTimestamp`) | `download-stream.test.ts` §B #1–#5, `download-helpers.test.ts` #1, #6 |
 | FR-9 (same-update repositioning, no scroll reset) | `DownloadQueueModal.tsx` (no scroll writes, keyed rows) | `download-flow.test.ts` §D (source assertions) |
-| FR-10 (retry same entry, keep identity, clear stamp) | `download-queue-manager.ts` `retry` | `download-stream.test.ts` §B #6, #9 |
+| FR-10 (retry same entry, keep identity, clear stamp, rejoin at queue end) | `download-queue-manager.ts` `retry` | `download-stream.test.ts` §B #6, #9, #10, `download-helpers.test.ts` #2 |
 | FR-11 (reject duplicate retry) | `download-queue-manager.ts` admission guard, `isRetryBlockedByActiveDuplicate` | `download-stream.test.ts` §B #7, #8, `download-helpers.test.ts` #13 |
 | FR-12 (single clear, terminal only, survivors) | `DownloadContext.tsx` `clearHistory`, `hasClearable` | `download-flow.test.ts` §D, `download-helpers.test.ts` #12 |
 | FR-13 (empty state, action stays) | `DownloadQueueModal.tsx`, `translations.ts` | `translations.test.ts` §C, `download-flow.test.ts` §D |

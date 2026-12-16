@@ -6,7 +6,10 @@ import { PassThrough, Readable } from 'stream';
 import type { drive_v3 } from 'googleapis';
 import { streamFolderArchiveDownload } from '../../src/main/operations/download-stream';
 import { DownloadQueueManager } from '../../src/main/core/download-queue-manager';
-import { calculateTransferPercent } from '../../src/shared/download-helpers';
+import {
+  calculateTransferPercent,
+  partitionTransfersByStatus
+} from '../../src/shared/download-helpers';
 import type { DownloadTransferItem } from '../../src/shared/types';
 
 describe('Folder Archive Streaming Progress & Resilience (Spec 012 US-2 / FR-4, EC-5, EC-10)', () => {
@@ -1525,6 +1528,93 @@ describe('Queued Transfer Retargeting on Folder Change (Spec 012 US-13 / T13 / F
         expect(failedItem.status).toBe('failed');
         expect(failedItem.terminalAt).toBe(2000);
         expect(harness.manager.getQueue()).toHaveLength(2);
+      } finally {
+        harness.releaseActive();
+        harness.manager.cancelAllAndClear();
+        fs.rmSync(tempDir, { recursive: true, force: true });
+      }
+    });
+
+    it('places a retried entry after every entry that was already queued (FR-10, EC-24, CR-1)', async () => {
+      const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'prydrive-clock-retry-order-'));
+      const gateRef = { current: false };
+      const harness = createClockHarness(tempDir, {
+        failing: ['a-file'],
+        gateDriveItemId: 'b-file',
+        gateRef
+      });
+      try {
+        // A fails while it still sits at the head of the internal list.
+        const firstFailure = waitForNextStatus(harness.manager, 'failed');
+        const a = enqueueFile(harness.manager, 'a-file');
+        harness.advance(2000);
+        await firstFailure;
+        expect(a.status).toBe('failed');
+
+        // B starts downloading and C queues behind it.
+        gateRef.current = true;
+        const b = enqueueFile(harness.manager, 'b-file');
+        await harness.activeStarted;
+        const c = enqueueFile(harness.manager, 'c-file');
+
+        expect(harness.manager.getQueue().map((item) => item.id)).toEqual([a.id, b.id, c.id]);
+
+        harness.advance(3000);
+        const secondFailure = waitForNextStatus(harness.manager, 'failed');
+        harness.manager.retry(a.id);
+
+        // The retried attempt rejoins after every entry that was already queued.
+        expect(harness.manager.getQueue().map((item) => item.id)).toEqual([b.id, c.id, a.id]);
+        expect(a.status).toBe('queued');
+        expect(a.createdAt).toBe(1000);
+        expect(a.terminalAt).toBeUndefined();
+
+        // Execution order and the modal's Active Group agree on the placement.
+        const activeGroup = partitionTransfersByStatus(harness.manager.getQueue()).inFlight;
+        expect(activeGroup.map((item) => item.id)).toEqual([b.id, c.id, a.id]);
+
+        // The moved entry keeps its identity and is re-stamped when it fails again.
+        harness.releaseActive();
+        const secondSnapshot = await secondFailure;
+        expect(secondSnapshot.id).toBe(a.id);
+        expect(secondSnapshot.createdAt).toBe(1000);
+        expect(secondSnapshot.terminalAt).toBe(3000);
+      } finally {
+        harness.releaseActive();
+        harness.manager.cancelAllAndClear();
+        fs.rmSync(tempDir, { recursive: true, force: true });
+      }
+    });
+
+    it('leaves queue order untouched when a retry is rejected or does not apply (FR-10, FR-11)', async () => {
+      const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'prydrive-clock-retry-noop-'));
+      const gateRef = { current: false };
+      const harness = createClockHarness(tempDir, {
+        failing: ['dup-file'],
+        gateDriveItemId: 'dup-file',
+        gateRef
+      });
+      try {
+        const firstFailure = waitForNextStatus(harness.manager, 'failed');
+        const failedItem = enqueueFile(harness.manager, 'dup-file', 'dup (1).bin');
+        harness.advance(2000);
+        await firstFailure;
+
+        // A fresh attempt for the same Drive item is active and must block the retry.
+        gateRef.current = true;
+        const activeItem = enqueueFile(harness.manager, 'dup-file', 'dup (2).bin');
+        await harness.activeStarted;
+
+        const before = harness.manager.getQueue().map((item) => item.id);
+
+        harness.manager.retry(failedItem.id); // rejected by the duplicate guard
+        harness.manager.retry('missing-transfer-id'); // unknown entry
+        harness.manager.retry(activeItem.id); // still downloading
+
+        expect(harness.manager.getQueue().map((item) => item.id)).toEqual(before);
+        expect(failedItem.status).toBe('failed');
+        expect(failedItem.terminalAt).toBe(2000);
+        expect(activeItem.status).toBe('downloading');
       } finally {
         harness.releaseActive();
         harness.manager.cancelAllAndClear();

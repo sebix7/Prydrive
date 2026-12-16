@@ -20,7 +20,7 @@ This specification adds an always-available **Download History action** to the t
 - **Active Group:** The entries whose status is `downloading` or `queued`.
 - **Terminal Entry:** Any entry whose status is `completed`, `failed`, or `cancelled`.
 - **Terminal Timestamp:** The moment an entry entered a terminal status. It is the ordering key for completed, failed, and cancelled entries. It is cleared when a retry returns the entry to the queue and recorded again on the next terminal transition.
-- **Queue Order:** The order in which queued entries will start, from the next to start to the last requested.
+- **Queue Order:** The order in which queued entries will start, from the next to start to the last requested. An accepted retry joins Queue Order at its end.
 - **Clear History Action:** A single action that removes every entry that is terminal at the moment the action is activated, while leaving the active group untouched.
 - **Top Utility Cluster:** The right-aligned group of top menu bar actions. Its fixed order is Refresh, Language, Theme, Settings, Download History, About, Disconnect; this specification inserts Download History between Settings and About.
 
@@ -34,7 +34,7 @@ This specification adds an always-available **Download History action** to the t
 - **FR-7:** WHILE the Cancelled section is presented, THE SYSTEM SHALL order its entries from the most recently cancelled to the least recently cancelled.
 - **FR-8:** THE SYSTEM SHALL assign a Terminal Timestamp to every entry when it enters a terminal status, and SHALL resolve ordering ties deterministically by placing the entry created later first.
 - **FR-9:** WHEN an entry changes status while the modal is open, THE SYSTEM SHALL move it to the section and position required by FR-3 through FR-8 by the end of the same interface update, without closing the modal, requiring a manual refresh, or resetting the modal scroll position.
-- **FR-10:** WHEN the user retries a failed entry, THE SYSTEM SHALL return that same entry to the Active Group as a new attempt placed at the end of Queue Order, preserving its identity and creation time and clearing its Terminal Timestamp; IF the retried attempt fails again, THEN it SHALL appear as the most recent Failed entry.
+- **FR-10:** WHEN the user retries a failed entry, THE SYSTEM SHALL return that same entry to the Active Group as a new attempt placed at the end of Queue Order, after every entry already queued at that moment, preserving its identity and creation time and clearing its Terminal Timestamp; IF the retried attempt fails again, THEN it SHALL appear as the most recent Failed entry.
 - **FR-11:** IF a retry is requested for an entry whose item already has an entry in the Active Group, THEN THE SYSTEM SHALL reject the retry and keep the failed entry in the Failed section.
 - **FR-12:** THE SYSTEM SHALL provide a single Clear History Action that removes every entry that is terminal at the moment the action is activated, while leaving every downloading and queued entry unchanged; an entry that becomes terminal after activation SHALL remain in history.
 - **FR-13:** WHILE no entry exists, THE SYSTEM SHALL keep the Download History action available and SHALL present a localized empty state in the modal instead of any section.
@@ -59,7 +59,7 @@ This specification adds an always-available **Download History action** to the t
 - **NFR-4 (Visual and Accessibility Alignment):** The new action and the modal sections must follow the existing Swiss Archive visual tokens, expose a localized accessible name, and remain operable by keyboard, while the modal keeps its existing close behaviors.
 - **NFR-5 (Localization Parity):** Every new user-facing string must match the canonical strings in FR-16; a missing translation or a section left untranslated must fail the automated suite.
 - **NFR-6 (Immediate Hide Verifiability):** Widget visibility must be derivable from the current transfer statuses alone, so a fixed set of statuses can be asserted without timers, waits, a browser, or a live download; no timer may be required to reach the hidden state.
-- **NFR-7 (Automated Verifiability):** The ordering rules, hidden empty sections, retry behavior, clear-history behavior, timestamp display, and immediate widget hiding must be verified by deterministic tests in the existing project test suite, with no new dependency and no CI workflow change. A test must fail if any of these behaviors regresses.
+- **NFR-7 (Automated Verifiability):** The ordering rules, hidden empty sections, retry behavior (including its end-of-queue placement), clear-history behavior, timestamp display, and immediate widget hiding must be verified by deterministic tests in the existing project test suite, with no new dependency and no CI workflow change. A test must fail if any of these behaviors regresses.
 
 ## Edge Cases
 - **EC-1:** Two terminal entries share the same Terminal Timestamp $\rightarrow$ The entry created later is presented first, so the order is stable and reproducible.
@@ -85,11 +85,12 @@ This specification adds an always-available **Download History action** to the t
 - **EC-21:** The modal is open with only downloading and queued entries $\rightarrow$ The Clear History Action is visible but disabled.
 - **EC-22:** The application launches with no transfers $\rightarrow$ The floating widget is hidden and the Download History action is still available.
 - **EC-23:** A transfer is removed because its remote item was deleted $\rightarrow$ It does not appear in any history section.
+- **EC-24:** A failed entry is retried while other entries are still queued, and the failed entry sits earlier than them in the internal transfer list $\rightarrow$ The retried attempt is presented and started after every previously queued entry, so no older queued work is overtaken.
 
 ## Out of Scope
 - Persisting download history to disk, across restarts, or across accounts.
 - Exporting, importing, searching, filtering, paginating, or capping history.
-- Changing how downloads are executed, retried beyond returning to the queue, cancelled, or cleaned up.
+- Changing how downloads are executed, retried beyond returning to the queue, cancelled, or cleaned up, or altering the position of work that is already downloading.
 - Changing the floating widget's resting presentation, hover expansion, or activation behavior, or adding new controls to it.
 - Per-section clear actions or per-entry history removal.
 - A new terminal status for remotely deleted transfers; those transfers are excluded from history.
@@ -102,7 +103,7 @@ This specification adds an always-available **Download History action** to the t
 - [ ] The downloading entry appears first, followed by queued entries in Queue Order.
 - [ ] Completed, Failed, and Cancelled entries appear from most recent to least recent, with deterministic tie-breaking.
 - [ ] Status changes while the modal is open reposition entries within the same interface update without closing the modal or resetting its scroll position.
-- [ ] Retrying a failed entry returns that same entry to the end of the queue and removes it from the Failed section until it fails again.
+- [ ] Retrying a failed entry returns that same entry to the end of the queue, after every entry already queued, and removes it from the Failed section until it fails again.
 - [ ] A retry is rejected when the same item already has an active entry, leaving the failed entry in place.
 - [ ] The single Clear History Action removes only entries terminal at activation, never touches active or queued work, and entries that become terminal afterwards survive.
 - [ ] The Clear History Action is always visible and disabled while no terminal entry exists.
@@ -196,3 +197,7 @@ None. All ambiguities were resolved during the feature interview and the QA audi
     - *Question:* How is the new behavior proven to keep working?
     - *Agreement:* NFR-7 requires deterministic tests in the existing suite for ordering, hidden sections, retry, clear history, timestamps, and immediate widget hiding, with no new dependency or CI change.
     - *Why:* Satisfies the constitution's testing principle and prevents a green suite from hiding a regression in the new rules.
+20. **Retry Queue Placement (change request):**
+    - *Question / Need:* FR-10 already required the retried attempt to rejoin at the end of Queue Order, but the implementation kept the entry in its original position in the internal transfer list, so a retry could start ahead of work queued earlier. The Spec 014 validation flagged this as the only unmet requirement, and no test covered it.
+    - *Agreement:* An accepted retry is moved to the end of Queue Order — after every entry queued at that moment — while preserving its identity, creation time, and destination path and clearing its Terminal Timestamp. FR-10's normative scope remains the failed-entry retry; the cancelled-entry retry already offered by the modal follows the same queue mutation. The Active Group must present the retried entry last among queued entries, and a deterministic test must fail if the placement regresses.
+    - *Why:* Queue Order is the contract users rely on when they queue several downloads; letting a retry overtake older queued work silently breaks that contract and makes the modal's Active Group order disagree with execution order.

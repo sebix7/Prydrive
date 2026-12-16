@@ -11,7 +11,7 @@ Prydrive is a desktop application for managing Google Drive files and folders. I
 - Sign in with Google through the system browser, restore the session silently on later launches, disconnect securely, and verify that Google actually granted Drive access (asking you to sign in again if the Drive permission was left unchecked).
 - Browse Drive folders with breadcrumbs and a directory tree.
 - Read quota and folder telemetry from the status bar.
-- Download files and download folders as ZIP archives through a sequential queue with progress, cancellation, retry, and open-destination actions; review the session download history from the top bar, grouped as active, failed, cancelled, and completed, ordered by most recent activity with terminal timestamps, where Clear history removes only finished entries and the floating transfer widget disappears as soon as the queue empties.
+- Download files and download folders as ZIP archives through a sequential queue with progress, cancellation, retry (an accepted retry rejoins the end of the queue), and open-destination actions; review the session download history from the top bar, grouped as active, failed, cancelled, and completed, ordered by most recent activity with terminal timestamps, where Clear history removes only finished entries and the floating transfer widget disappears as soon as the queue empties.
 - Choose the download destination; queued transfers are retargeted to the new folder.
 - Download Google Workspace documents in exported formats.
 - Inspect item details from the explorer.
