@@ -931,5 +931,27 @@ describe('Download Action Button & Row Clearance Flow (Spec 012 US-1 / T1 / FR-1
         `components${pathSep}shell${pathSep}AppShell.tsx`
       ]);
     });
+
+    it('should make opening the modal a visibility toggle that mutates no transfer (FR-2, EC-26)', () => {
+      const openStart = downloadContextSource.indexOf('const openQueueModal');
+      expect(openStart).toBeGreaterThan(-1);
+      const openBlock = downloadContextSource.slice(openStart, openStart + 220);
+
+      expect(openBlock).toContain('setIsQueueModalOpen(true)');
+      expect(openBlock).not.toContain('setTransfers');
+      expect(openBlock).not.toContain('cancel');
+      expect(openBlock).not.toContain('retry');
+      expect(openBlock).not.toContain('transfers');
+      expect(openBlock).not.toContain('window.api');
+    });
+
+    it('should block background pointer interaction and keep its dismissal wiring (FR-2, EC-27, NFR-4)', () => {
+      expect(queueModalSource).toContain('onClick={onClose}');
+      expect(queueModalSource).toContain('onClick={(e) => e.stopPropagation()}');
+      expect(queueModalSource).toContain('fixed inset-0');
+      expect(queueModalSource).toContain('aria-modal="true"');
+      expect(queueModalSource).toContain('role="dialog"');
+      expect(queueModalSource).toContain("e.key === 'Escape'");
+    });
   });
 });

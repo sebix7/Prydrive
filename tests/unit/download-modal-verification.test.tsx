@@ -1,9 +1,16 @@
 import { describe, it, expect, vi } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { DownloadQueueModal } from '../../src/renderer/src/components/transfer/DownloadQueueModal';
 import { getTranslation } from '../../src/shared/i18n/translations';
 import type { DownloadTransferItem, LanguageCode } from '../../src/shared/types';
+
+const queueModalSource = readFileSync(
+  resolve(__dirname, '../../src/renderer/src/components/transfer/DownloadQueueModal.tsx'),
+  'utf-8'
+);
 
 /**
  * Rendered verification of the Download Queue Modal (Spec 014 US-1 / T5 / FR-13,
@@ -168,5 +175,34 @@ describe('Download Queue Modal Rendered Verification (Spec 014 US-1 / T5 / FR-13
         html.lastIndexOf(`data-testid="${testId}"`)
       );
     }
+  });
+
+  it('should expose dialog semantics with a localized accessible name (FR-2, NFR-4, EC-29)', () => {
+    for (const language of ['en', 'es'] as LanguageCode[]) {
+      const html = renderModal([], language);
+      const overlayTag =
+        html.match(/<[a-z]+[^>]*data-testid="download-queue-modal-overlay"[^>]*>/)?.[0] ?? '';
+      const dialogTag =
+        html.match(/<[a-z]+[^>]*data-testid="download-queue-modal"[^>]*>/)?.[0] ?? '';
+
+      expect(overlayTag).toContain('fixed');
+      expect(overlayTag).toContain('inset-0');
+      expect(dialogTag).toContain('role="dialog"');
+      expect(dialogTag).toContain('aria-modal="true"');
+      expect(dialogTag).toContain(
+        `aria-label="${getTranslation(language, 'transfers_modal_title')}"`
+      );
+    }
+  });
+
+  it('should render its scrollable list while never writing the scroll offset (FR-9, NFR-2, EC-28)', () => {
+    const html = renderModal(
+      [makeItem('done', 'completed', { terminalAt: 1_700_000_000_000 })],
+      'en'
+    );
+
+    expect(html).toMatch(/<div[^>]*class="[^"]*flex-1 min-h-0 overflow-y-auto[^"]*"[^>]*>/);
+    expect(queueModalSource).not.toContain('scrollTop');
+    expect(queueModalSource).not.toContain('scrollTo');
   });
 });
