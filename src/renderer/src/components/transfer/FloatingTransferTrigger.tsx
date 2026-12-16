@@ -1,93 +1,46 @@
-import React, { useState, useEffect, useRef, useMemo } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { ArrowDown, Check, AlertCircle } from 'lucide-react';
 import type { DownloadTransferItem, LanguageCode, ThemeMode } from '../../../../shared/types';
 import {
-  FLOATING_TRIGGER_GRACE_MS,
-  getTransferQueueSummary
+  getTransferQueueSummary,
+  hasInFlightTransfers
 } from '../../../../shared/download-helpers';
 import { getTranslation } from '../../../../shared/i18n/translations';
 import { GoogleDriveLogo } from '../ui/GoogleDriveLogo';
 
 export interface FloatingTransferTriggerProps {
   transfers: DownloadTransferItem[];
-  isModalOpen?: boolean;
   onClick?: () => void;
   language?: LanguageCode;
   theme?: ThemeMode;
 }
 
 /**
- * Floating Transfer Trigger & Hover Progress Pill (Spec 012 US-4 / T4 / FR-6, FR-8, NFR-1, EC-7).
+ * Floating Transfer Trigger & Hover Progress Pill (Spec 012 US-4 / T4 / FR-6, NFR-1, EC-7;
+ * visibility redefined by Spec 014 US-2 / T2 / FR-17, FR-18, FR-19, FR-20).
  * Anchored at bottom-3 right-3 inside the FileExplorer canvas.
  * Renders as a 40px x 40px card at rest and expands smoothly to the left to 260px on hover.
+ * Visibility is derived from the current transfer statuses on every render, so the widget
+ * disappears in the same update that empties the Active Group and needs no timer (NFR-6).
  */
 export const FloatingTransferTrigger: React.FC<FloatingTransferTriggerProps> = ({
   transfers,
-  isModalOpen = false,
   onClick,
   language = 'en'
 }) => {
-  const [isVisible, setIsVisible] = useState(false);
   const [isHovered, setIsHovered] = useState(false);
-  const graceTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const prevTransferCountRef = useRef(0);
 
   const summary = useMemo(() => getTransferQueueSummary(transfers), [transfers]);
   const { activeTransfer, currentIndex, totalCount, hasInFlight } = summary;
 
-  const clearGraceTimer = (): void => {
-    if (graceTimeoutRef.current !== null) {
-      clearTimeout(graceTimeoutRef.current);
-      graceTimeoutRef.current = null;
-    }
-  };
+  const isVisible = hasInFlightTransfers(transfers) && activeTransfer !== null;
 
-  // Visibility and 4-second completion grace period state machine (FR-6.3, FR-8)
+  // Keep a reappearing widget in its resting presentation (FR-19, EC-11).
   useEffect(() => {
-    const prevCount = prevTransferCountRef.current;
-    const newTransferAdded = transfers.length > prevCount;
-    const transfersRemoved = transfers.length < prevCount;
-    prevTransferCountRef.current = transfers.length;
-
-    if (hasInFlight) {
-      clearGraceTimer();
-      setIsVisible(true);
-      return;
-    }
-
-    // Do not flash a stale completion state when the active item was removed (e.g., remote deletion or clear)
-    if (transfersRemoved || transfers.length === 0) {
-      clearGraceTimer();
-      setIsVisible(false);
+    if (!isVisible && isHovered) {
       setIsHovered(false);
-      return;
     }
-
-    if (newTransferAdded && transfers.length > 0) {
-      clearGraceTimer();
-      setIsVisible(true);
-    }
-
-    if ((isVisible || newTransferAdded) && transfers.length > 0 && !hasInFlight) {
-      if (isModalOpen) {
-        // Freeze auto-hide grace period while queue modal is open (FR-8)
-        clearGraceTimer();
-      } else if (graceTimeoutRef.current === null) {
-        graceTimeoutRef.current = setTimeout(() => {
-          setIsVisible(false);
-          setIsHovered(false);
-          graceTimeoutRef.current = null;
-        }, FLOATING_TRIGGER_GRACE_MS);
-      }
-    }
-  }, [transfers, hasInFlight, isModalOpen, isVisible]);
-
-  // Clean up timer on unmount
-  useEffect(() => {
-    return () => {
-      clearGraceTimer();
-    };
-  }, []);
+  }, [isVisible, isHovered]);
 
   if (!isVisible || !activeTransfer) {
     return null;

@@ -10,11 +10,7 @@ Project memory across sessions. Maximum ~75 lines: summarize or prune obsolete i
 - GitHub Actions CI (`ci.yml`) and automated SemVer release pipeline (`commit-and-tag-version`, `release.yml`) implemented.
 - Baseline release `v0.1.0` published to remote with automated changelog (`CHANGELOG.md`).
 - `specs/002-app-shell/` completed and validated (T1-T5: US-1 through US-5); minor release `v0.2.0` published to remote with automated changelog (`CHANGELOG.md`).
-- `specs/005-theme-mode/` completed, validated (`FULFILLED`), and released in `v0.4.0`.
-- `specs/006-swiss-archive-ui/` completed, validated (`FULFILLED`), and released in `v0.5.0`.
-- `specs/007-folder-tree/` completed, validated (`FULFILLED`), and released in `v0.6.0`.
-- `specs/008-cloud-providers-showcase/` completed, validated (`FULFILLED`), and released in `v0.7.0`.
-- `specs/009-panel-toggle-controls/` completed, validated (`FULFILLED`), and released in `v0.8.0`.
+- `specs/005-theme-mode/` through `specs/009-panel-toggle-controls/` completed, validated (`FULFILLED`), and released in `v0.4.0`–`v0.8.0`.
 - `specs/010-explorer-breadcrumbs/` completed, validated (`FULFILLED`), and released in `v0.9.0`.
 - `specs/011-item-details-popover/` completed, validated (`FULFILLED`), and released in `v0.10.0`.
 - `specs/012-download-transfers/` T1-T8 released in `v0.11.0`; T9, T10, and T11 (US-11 in-flight remote deletion monitoring, auto-refresh & notification) implemented and verified green; T12 (US-12 close-window confirmation with in-flight downloads) implemented and verified green; Decision 17 removed the unused `DEFAULT_DOWNLOAD_DIR` env placeholder (spec/plan/T6 updated, `.env`/`.env.example` cleaned); T13 (US-13 queued transfer retargeting on folder change, including the Settings modal clarification) implemented and verified green.
@@ -24,7 +20,7 @@ Project memory across sessions. Maximum ~75 lines: summarize or prune obsolete i
 - `specs/001-auth-google/` change request 2 (US-8 / FR-21, FR-22, NFR-4, EC-11..EC-14) implemented as **T8**: `tests/unit/auth-ui-verification.test.tsx` renders the Drive-access notice (EN/ES), the quota skeleton/loaded/refresh/fallback states, and the awaiting modal via `react-dom/server` with no DOM emulation or new dependency; suite 42 files / 547 tests green; typecheck clean.
 - `specs/001-auth-google/` change request 3 (US-9 / FR-23, NFR-5, EC-15..EC-19) implemented as **T9**: `src/shared/auth-notices.ts` (`resolveAuthFailure`), language storage helpers in `shell-state.ts`, `App.tsx` delegates to both; new `auth-behavior-verification.test.tsx` + `oauth-retry.test.ts`; suite 44 files / 558 tests green; typecheck clean.
 - `specs/001-auth-google/` change request 4 (US-10 / FR-24, NFR-6, EC-20..EC-23; NFR-2 redefined as app-side bound) implemented as **T10**: `canStartSignIn` in `shell-state.ts`, `resolveSignInPrecheck` in `auth-notices.ts`, consumed by `WelcomeScreen.tsx` and `App.tsx`; new `sign-in-admission.test.tsx` (7 tests); suite 45 files / 565 tests green; typecheck clean.
-- `specs/014-download-history/` spec approved + plan + tasks (2 tasks). **T1 (US-1) implemented**: top-bar Download History action (`ClockArrowDown`, between Settings and About), deterministic modal ordering (each `partitionTransfersByStatus` group sorted), `createdAt`/`terminalAt` stamped in Main (injected clock, `markTerminal`, remote-delete guard), retry admission guard in Main mirrored by a disabled button, Renderer-only `clearHistory` including failed, canonical EN/ES strings; suite 45 files / 595 tests green; typecheck clean. T2 (US-2, immediate widget hiding) pending.
+- `specs/014-download-history/` complete (T1 US-1 + T2 US-2): top-bar Download History action (`ClockArrowDown`, between Settings and About) opening the existing modal, deterministic section ordering in `partitionTransfersByStatus`, `createdAt`/`terminalAt` stamped in Main (injected clock, `markTerminal`, remote-delete guard), retry admission guard mirrored by a disabled button, Renderer-only `clearHistory` including failed, canonical EN/ES strings, and floating-widget visibility derived from `hasInFlightTransfers` (grace constant, timer, and `isModalOpen` prop removed); suite 45 files / 602 tests green; typecheck clean.
 
 ## Decisions (and why)
 - **Zero-idle in-flight remote deletion monitoring**: 5s timer strictly runs when in-flight transfers exist and stops on idle, clearing partial files and notifying via Swiss Archive banner on remote trashing/deletion.
@@ -54,6 +50,7 @@ Project memory across sessions. Maximum ~75 lines: summarize or prune obsolete i
 - **Direct interaction protocol (No skills/commands)**: Explicit instructions/orders permit code modifications; questions/inquiries strictly prohibit code changes (text-only response).
 - **Static auth-UI tests via `react-dom/server`**: NFR-4 asserts presence, stable identifiers, and localized text per state; `jsdom` + Testing Library were rejected to avoid a new dependency, keep the Node test environment, and leave click/timer logic to existing IPC, reducer, and pure-helper suites.
 - **Download history metadata (Spec 014)**: `DownloadTransferItem` gained `createdAt` and renamed `completedAt` → `terminalAt`, one ordering key for completed/failed/cancelled (never persisted). Clear History stays Renderer-only (no new IPC) because no Main-process behavior depends on terminal rows.
+- **Derived floating-widget visibility (Spec 014)**: the trigger renders from `hasInFlightTransfers(transfers) && activeTransfer !== null` on every render, with no visibility state, refs, timer, or modal prop; only the hover flag is stateful and it resets when hidden, so the widget vanishes with the last active exit and returns resting.
 
 ## Learnings and errors to avoid
 - Do not use embedded WebViews for Google login; Google blocks them for security. Always use the system default browser with an ephemeral loopback server.

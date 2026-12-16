@@ -149,11 +149,6 @@ export function findExistingQueuedTransfer(
   );
 }
 
-/**
- * Duration in milliseconds before the floating transfer trigger hides after all transfers finish (FR-6.3).
- */
-export const FLOATING_TRIGGER_GRACE_MS = 4000;
-
 export interface TransferQueueSummary {
   activeTransfer: DownloadTransferItem | null;
   currentIndex: number;

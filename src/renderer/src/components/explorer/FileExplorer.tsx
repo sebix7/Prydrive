@@ -45,7 +45,6 @@ export const FileExplorer: React.FC<FileExplorerProps> = ({
 
   const {
     transfers,
-    isQueueModalOpen,
     startDownload,
     openQueueModal
   } = useDownloadContext();
@@ -395,10 +394,9 @@ export const FileExplorer: React.FC<FileExplorerProps> = ({
         )}
         </div>
 
-        {/* Floating Transfer Trigger & Hover Progress Pill (Spec 012 US-4 / FR-6) */}
+        {/* Floating Transfer Trigger & Hover Progress Pill (Spec 012 US-4 / FR-6; hiding per Spec 014 FR-17) */}
         <FloatingTransferTrigger
           transfers={transfers}
-          isModalOpen={isQueueModalOpen}
           onClick={openQueueModal}
           language={language}
           theme={theme}

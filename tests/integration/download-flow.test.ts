@@ -2,6 +2,12 @@ import { describe, it, expect } from 'vitest';
 import { readFileSync, readdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { getTranslation } from '../../src/shared/i18n/translations';
+import {
+  getTransferQueueSummary,
+  hasInFlightTransfers,
+  partitionTransfersByStatus
+} from '../../src/shared/download-helpers';
+import type { DownloadTransferItem } from '../../src/shared/types';
 
 describe('Download Action Button & Row Clearance Flow (Spec 012 US-1 / T1 / FR-1, FR-2, FR-3.1, FR-11, EC-1)', () => {
   const fileRowSource = readFileSync(
@@ -288,11 +294,14 @@ describe('Download Action Button & Row Clearance Flow (Spec 012 US-1 / T1 / FR-1
       expect(floatingTriggerSource).toContain('progressPercent');
     });
 
-    it('should auto-hide after 4-second grace period on completion and freeze timer while modal is open (FR-6.3, FR-8)', () => {
-      expect(floatingTriggerSource).toContain('FLOATING_TRIGGER_GRACE_MS');
-      expect(floatingTriggerSource).toContain('setTimeout');
-      expect(floatingTriggerSource).toContain('clearTimeout');
-      expect(floatingTriggerSource).toContain('isModalOpen');
+    it('should hide immediately when the last transfer leaves the active group and never use a timer (Spec 014 FR-17, FR-18, NFR-6)', () => {
+      expect(floatingTriggerSource).not.toContain('FLOATING_TRIGGER_GRACE_MS');
+      expect(floatingTriggerSource).not.toContain('setTimeout');
+      expect(floatingTriggerSource).not.toContain('clearTimeout');
+      expect(floatingTriggerSource).not.toContain('graceTimeoutRef');
+      expect(floatingTriggerSource).not.toContain('isModalOpen');
+      expect(floatingTriggerSource).toContain('hasInFlightTransfers');
+      expect(floatingTriggerSource).toContain('getTransferQueueSummary');
     });
 
     it('should declare bilingual translations for floating transfer trigger and queue counter (FR-6.2, FR-12)', () => {
@@ -313,6 +322,106 @@ describe('Download Action Button & Row Clearance Flow (Spec 012 US-1 / T1 / FR-1
     it('should mount FloatingTransferTrigger inside FileExplorer canvas and connect download actions to DownloadContext (FR-6)', () => {
       expect(explorerSource).toContain('FloatingTransferTrigger');
       expect(explorerSource).toContain('useDownloadContext');
+    });
+  });
+
+  describe('Immediate Floating Widget Hiding (Spec 014 US-2 / T2 / FR-15, FR-17, FR-18, FR-19, FR-20, NFR-6)', () => {
+    const floatingTriggerSource = readFileSync(
+      resolve(__dirname, '../../src/renderer/src/components/transfer/FloatingTransferTrigger.tsx'),
+      'utf-8'
+    );
+    const explorerSource = readFileSync(
+      resolve(__dirname, '../../src/renderer/src/components/explorer/FileExplorer.tsx'),
+      'utf-8'
+    );
+    const queueModalSource = readFileSync(
+      resolve(__dirname, '../../src/renderer/src/components/transfer/DownloadQueueModal.tsx'),
+      'utf-8'
+    );
+
+    const transfer = (
+      id: string,
+      status: DownloadTransferItem['status'],
+      terminalAt?: number
+    ): DownloadTransferItem => ({
+      id,
+      driveItemId: `drive-${id}`,
+      name: `${id}.bin`,
+      isDirectory: false,
+      iconType: 'file',
+      status,
+      transferredBytes: 0,
+      totalBytes: 100,
+      progressPercent: 0,
+      destinationPath: `/downloads/${id}.bin`,
+      terminalAt
+    });
+
+    it('should derive visibility from the active group with no visibility state or timer (FR-17, NFR-6)', () => {
+      expect(floatingTriggerSource).toContain('const isVisible = hasInFlightTransfers(transfers)');
+      expect(floatingTriggerSource).not.toContain('setIsVisible');
+      expect(floatingTriggerSource).not.toContain('prevTransferCountRef');
+      expect(floatingTriggerSource).not.toContain('useRef');
+      expect(floatingTriggerSource).not.toContain('setInterval');
+      expect(floatingTriggerSource).not.toContain('requestAnimationFrame');
+      expect(floatingTriggerSource).toContain('if (!isVisible || !activeTransfer)');
+      expect(floatingTriggerSource).toContain('return null;');
+    });
+
+    it('should stay hidden with no transfers and with terminal-only history while the history action remains (FR-20, EC-22)', () => {
+      expect(hasInFlightTransfers([])).toBe(false);
+
+      const terminalOnly = [transfer('done', 'completed', 2000), transfer('broken', 'failed', 1000)];
+      expect(hasInFlightTransfers(terminalOnly)).toBe(false);
+      expect(partitionTransfersByStatus(terminalOnly).activeCount).toBe(0);
+
+      // The summary still resolves a fallback item, which is exactly why the
+      // widget must also require the Active Group predicate.
+      expect(getTransferQueueSummary(terminalOnly).activeTransfer).not.toBeNull();
+
+      expect(readFileSync(
+        resolve(__dirname, '../../src/renderer/src/components/shell/MenuBar.tsx'),
+        'utf-8'
+      )).toContain('download-history-btn');
+    });
+
+    it('should reset the hover state so a reappearing widget is always resting (FR-19, EC-11)', () => {
+      expect(floatingTriggerSource).toContain('if (!isVisible && isHovered)');
+      expect(floatingTriggerSource).toContain('setIsHovered(false)');
+      expect(floatingTriggerSource).toContain('}, [isVisible, isHovered]);');
+
+      const queued = transfer('queued', 'queued');
+      expect(hasInFlightTransfers([queued])).toBe(true);
+      expect(getTransferQueueSummary([queued]).activeTransfer?.id).toBe('queued');
+    });
+
+    it('should never couple widget hiding to the modal lifecycle (FR-18, EC-9, EC-10, EC-12)', () => {
+      expect(floatingTriggerSource).not.toContain('isQueueModalOpen');
+      expect(floatingTriggerSource).not.toContain('closeQueueModal');
+      expect(floatingTriggerSource).not.toContain('openQueueModal');
+      expect(queueModalSource).not.toContain('hasInFlightTransfers');
+      expect(queueModalSource).not.toContain('isVisible');
+      expect(explorerSource).not.toContain('isModalOpen');
+      expect(explorerSource).not.toContain('isQueueModalOpen');
+      expect(explorerSource).toContain('onClick={openQueueModal}');
+    });
+
+    it('should preserve the resting card, 260px expansion, Drive emblem, and activation behavior (FR-15, NFR-4)', () => {
+      expect(floatingTriggerSource).toContain('bottom-3 right-3');
+      expect(floatingTriggerSource).toContain('h-10');
+      expect(floatingTriggerSource).toContain("isHovered ? 'w-[260px]' : 'w-10'");
+      expect(floatingTriggerSource).toContain('GoogleDriveLogo');
+      expect(floatingTriggerSource).toContain('data-testid="floating-transfer-progress-bar"');
+      expect(floatingTriggerSource).toContain('data-testid="floating-transfer-queue-count"');
+      expect(floatingTriggerSource).toContain('onMouseEnter');
+      expect(floatingTriggerSource).toContain('onMouseLeave');
+      expect(floatingTriggerSource).toContain('onClick={onClick}');
+    });
+
+    it('should keep mounting the widget inside the explorer canvas without modal props (FR-15, FR-18)', () => {
+      expect(explorerSource).toContain('<FloatingTransferTrigger');
+      expect(explorerSource).toContain('transfers={transfers}');
+      expect(explorerSource).toContain('onClick={openQueueModal}');
     });
   });
 
@@ -640,7 +749,7 @@ describe('Download Action Button & Row Clearance Flow (Spec 012 US-1 / T1 / FR-1
         "dispatch({ type: 'REFRESH_DIRECTORY' });\n    if (onRefreshQuotaRef.current) {\n      onRefreshQuotaRef.current();\n    }\n  }, []);"
       );
       expect(appShellSource).toContain('lastHandledNoticeRef');
-      expect(triggerSource).toContain('transfersRemoved');
+      expect(triggerSource).toContain('hasInFlightTransfers');
       expect(queueManagerSource).toContain('controller.signal.aborted ||');
     });
   });

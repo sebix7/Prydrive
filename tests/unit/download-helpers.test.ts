@@ -11,13 +11,13 @@ import {
   getTransferQueueSummary,
   partitionTransfersByStatus,
   formatTransferBytes,
-  FLOATING_TRIGGER_GRACE_MS,
   resolveTerminalTimestamp,
   sortActiveGroup,
   sortByTerminalTimestampDesc,
   isRetryBlockedByActiveDuplicate,
   formatTerminalTimestamp
 } from '../../src/shared/download-helpers';
+import * as downloadHelpers from '../../src/shared/download-helpers';
 import type { DownloadTransferItem } from '../../src/shared/types';
 
 describe('Download Pure Helpers (Spec 012 US-2 / T2 / FR-3.4, FR-4, FR-5, EC-2, EC-6)', () => {
@@ -192,8 +192,31 @@ describe('Download Pure Helpers (Spec 012 US-2 / T2 / FR-3.4, FR-4, FR-5, EC-2, 
       destinationPath: `/downloads/file-${id}.bin`
     });
 
-    it('should define a 4000ms completion auto-hide grace period constant (FR-6.3)', () => {
-      expect(FLOATING_TRIGGER_GRACE_MS).toBe(4000);
+    it('should expose no completion grace period constant after immediate hiding (Spec 014 FR-17, NFR-6)', () => {
+      expect('FLOATING_TRIGGER_GRACE_MS' in downloadHelpers).toBe(false);
+    });
+
+    it('should derive widget visibility from transfer statuses alone (Spec 014 FR-17, FR-19, FR-20, NFR-6)', () => {
+      const activeStatuses: DownloadTransferItem['status'][] = ['downloading', 'queued'];
+      const terminalStatuses: DownloadTransferItem['status'][] = [
+        'completed',
+        'failed',
+        'cancelled'
+      ];
+
+      activeStatuses.forEach((status) => {
+        expect(hasInFlightTransfers([baseItem(`active-${status}`, status)])).toBe(true);
+      });
+      terminalStatuses.forEach((status) => {
+        expect(hasInFlightTransfers([baseItem(`terminal-${status}`, status)])).toBe(false);
+      });
+      expect(hasInFlightTransfers([])).toBe(false);
+
+      // A non-null active transfer alone must never reveal the widget: the
+      // terminal fallback of getTransferQueueSummary would leak a stale pill.
+      const terminalOnly = [baseItem('done', 'completed')];
+      expect(getTransferQueueSummary(terminalOnly).activeTransfer).not.toBeNull();
+      expect(hasInFlightTransfers(terminalOnly)).toBe(false);
     });
 
     it('should upsert transfer items immutably preserving FIFO order without duplicates (EC-7)', () => {
@@ -237,7 +260,7 @@ describe('Download Pure Helpers (Spec 012 US-2 / T2 / FR-3.4, FR-4, FR-5, EC-2, 
       expect(summary2.totalCount).toBe(3);
     });
 
-    it('should report completed last item when queue finishes for the 4-second grace period (FR-6.3)', () => {
+    it('should report the finished item as the queue summary fallback without making it visible (Spec 012 FR-6.2; visibility superseded by Spec 014 FR-17)', () => {
       const doneBatch = [
         baseItem('1', 'completed', 100),
         baseItem('2', 'completed', 100)
