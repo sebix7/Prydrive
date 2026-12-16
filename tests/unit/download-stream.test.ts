@@ -12,6 +12,14 @@ import {
 } from '../../src/shared/download-helpers';
 import type { DownloadTransferItem } from '../../src/shared/types';
 
+/**
+ * Removes a temporary directory after Windows releases any file handle still
+ * closing from an async download stream (`finish` fires before `close`).
+ */
+function cleanupDirectory(directory: string): void {
+  fs.rmSync(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 25 });
+}
+
 describe('Folder Archive Streaming Progress & Resilience (Spec 012 US-2 / FR-4, EC-5, EC-10)', () => {
   const tempFiles: string[] = [];
 
@@ -243,7 +251,7 @@ describe('Folder Archive Streaming Progress & Resilience (Spec 012 US-2 / FR-4, 
     expect(intermediatePercents.some((p) => p >= 70 && p <= 85)).toBe(true);
 
     try {
-      fs.rmSync(tempDir, { recursive: true, force: true });
+      cleanupDirectory(tempDir);
     } catch {
       // Ignore cleanup errors
     }
@@ -415,7 +423,7 @@ describe('Folder Archive Streaming Progress & Resilience (Spec 012 US-2 / FR-4, 
       await afterDone;
 
       try {
-        fs.rmSync(tempDir, { recursive: true, force: true });
+        cleanupDirectory(tempDir);
       } catch {
         // Ignore cleanup errors
       }
@@ -513,7 +521,7 @@ describe('Folder Archive Streaming Progress & Resilience (Spec 012 US-2 / FR-4, 
       } finally {
         openStreams.forEach((s) => s.destroy());
         try {
-          fs.rmSync(tempDir, { recursive: true, force: true });
+          cleanupDirectory(tempDir);
         } catch {
           // Ignore cleanup errors
         }
@@ -566,7 +574,7 @@ describe('Folder Archive Streaming Progress & Resilience (Spec 012 US-2 / FR-4, 
       expect((manager as unknown as { isMonitoring: boolean }).isMonitoring).toBe(false);
 
       try {
-        fs.rmSync(tempDir, { recursive: true, force: true });
+        cleanupDirectory(tempDir);
       } catch {
         // Ignore cleanup errors
       }
@@ -650,7 +658,7 @@ describe('Folder Archive Streaming Progress & Resilience (Spec 012 US-2 / FR-4, 
       } finally {
         openStreams.forEach((s) => s.destroy());
         try {
-          fs.rmSync(tempDir, { recursive: true, force: true });
+          cleanupDirectory(tempDir);
         } catch {
           // Ignore cleanup errors
         }
@@ -728,7 +736,7 @@ describe('Folder Archive Streaming Progress & Resilience (Spec 012 US-2 / FR-4, 
       } finally {
         openStreams.forEach((s) => s.destroy());
         try {
-          fs.rmSync(tempDir, { recursive: true, force: true });
+          cleanupDirectory(tempDir);
         } catch {
           // Ignore cleanup errors
         }
@@ -799,7 +807,7 @@ describe('Folder Archive Streaming Progress & Resilience (Spec 012 US-2 / FR-4, 
         openStreams.forEach((s) => s.destroy());
         manager.cancelAllAndClear();
         try {
-          fs.rmSync(tempDir, { recursive: true, force: true });
+          cleanupDirectory(tempDir);
         } catch {
           // Ignore cleanup errors
         }
@@ -855,7 +863,7 @@ describe('Folder Archive Streaming Progress & Resilience (Spec 012 US-2 / FR-4, 
       } finally {
         manager.cancelAllAndClear();
         try {
-          fs.rmSync(tempDir, { recursive: true, force: true });
+          cleanupDirectory(tempDir);
         } catch {
           // Ignore cleanup errors
         }
@@ -932,7 +940,7 @@ describe('Folder Archive Streaming Progress & Resilience (Spec 012 US-2 / FR-4, 
         openStreams.forEach((s) => s.destroy());
         manager.cancelAllAndClear();
         try {
-          fs.rmSync(tempDir, { recursive: true, force: true });
+          cleanupDirectory(tempDir);
         } catch {
           // Ignore cleanup errors
         }
@@ -1105,7 +1113,7 @@ describe('Queued Transfer Retargeting on Folder Change (Spec 012 US-13 / T13 / F
       manager.cancelAllAndClear();
       for (const dir of [dirA, dirB, dirC]) {
         try {
-          fs.rmSync(dir, { recursive: true, force: true });
+          cleanupDirectory(dir);
         } catch {
           // Ignore cleanup errors
         }
@@ -1161,7 +1169,7 @@ describe('Queued Transfer Retargeting on Folder Change (Spec 012 US-13 / T13 / F
       manager.cancelAllAndClear();
       for (const dir of [dirA, dirB]) {
         try {
-          fs.rmSync(dir, { recursive: true, force: true });
+          cleanupDirectory(dir);
         } catch {
           // Ignore cleanup errors
         }
@@ -1199,8 +1207,8 @@ describe('Queued Transfer Retargeting on Folder Change (Spec 012 US-13 / T13 / F
       harness.releaseActive();
       manager.cancelAllAndClear();
       try {
-        fs.rmSync(dirA, { recursive: true, force: true });
-        fs.rmSync(blockerDir, { recursive: true, force: true });
+        cleanupDirectory(dirA);
+        cleanupDirectory(blockerDir);
       } catch {
         // Ignore cleanup errors
       }
@@ -1237,7 +1245,7 @@ describe('Queued Transfer Retargeting on Folder Change (Spec 012 US-13 / T13 / F
       harness.releaseActive();
       manager.cancelAllAndClear();
       try {
-        fs.rmSync(dirA, { recursive: true, force: true });
+        cleanupDirectory(dirA);
       } catch {
         // Ignore cleanup errors
       }
@@ -1368,7 +1376,7 @@ describe('Queued Transfer Retargeting on Folder Change (Spec 012 US-13 / T13 / F
         expect(item.createdAt).toBe(1000);
       } finally {
         harness.manager.cancelAllAndClear();
-        fs.rmSync(tempDir, { recursive: true, force: true });
+        cleanupDirectory(tempDir);
       }
     });
 
@@ -1384,7 +1392,7 @@ describe('Queued Transfer Retargeting on Folder Change (Spec 012 US-13 / T13 / F
         expect(snapshot.terminalAt).toBe(2000);
       } finally {
         harness.manager.cancelAllAndClear();
-        fs.rmSync(tempDir, { recursive: true, force: true });
+        cleanupDirectory(tempDir);
       }
     });
 
@@ -1400,7 +1408,7 @@ describe('Queued Transfer Retargeting on Folder Change (Spec 012 US-13 / T13 / F
         expect(snapshot.terminalAt).toBe(2500);
       } finally {
         harness.manager.cancelAllAndClear();
-        fs.rmSync(tempDir, { recursive: true, force: true });
+        cleanupDirectory(tempDir);
       }
     });
 
@@ -1423,7 +1431,7 @@ describe('Queued Transfer Retargeting on Folder Change (Spec 012 US-13 / T13 / F
       } finally {
         harness.releaseActive();
         harness.manager.cancelAllAndClear();
-        fs.rmSync(tempDir, { recursive: true, force: true });
+        cleanupDirectory(tempDir);
       }
     });
 
@@ -1469,7 +1477,7 @@ describe('Queued Transfer Retargeting on Folder Change (Spec 012 US-13 / T13 / F
       } finally {
         openStream.destroy();
         manager.cancelAllAndClear();
-        fs.rmSync(tempDir, { recursive: true, force: true });
+        cleanupDirectory(tempDir);
       }
     });
 
@@ -1499,7 +1507,7 @@ describe('Queued Transfer Retargeting on Folder Change (Spec 012 US-13 / T13 / F
         expect(secondSnapshot.terminalAt).toBe(3000);
       } finally {
         harness.manager.cancelAllAndClear();
-        fs.rmSync(tempDir, { recursive: true, force: true });
+        cleanupDirectory(tempDir);
       }
     });
 
@@ -1531,7 +1539,7 @@ describe('Queued Transfer Retargeting on Folder Change (Spec 012 US-13 / T13 / F
       } finally {
         harness.releaseActive();
         harness.manager.cancelAllAndClear();
-        fs.rmSync(tempDir, { recursive: true, force: true });
+        cleanupDirectory(tempDir);
       }
     });
 
@@ -1582,7 +1590,7 @@ describe('Queued Transfer Retargeting on Folder Change (Spec 012 US-13 / T13 / F
       } finally {
         harness.releaseActive();
         harness.manager.cancelAllAndClear();
-        fs.rmSync(tempDir, { recursive: true, force: true });
+        cleanupDirectory(tempDir);
       }
     });
 
@@ -1618,7 +1626,7 @@ describe('Queued Transfer Retargeting on Folder Change (Spec 012 US-13 / T13 / F
       } finally {
         harness.releaseActive();
         harness.manager.cancelAllAndClear();
-        fs.rmSync(tempDir, { recursive: true, force: true });
+        cleanupDirectory(tempDir);
       }
     });
 
@@ -1644,7 +1652,7 @@ describe('Queued Transfer Retargeting on Folder Change (Spec 012 US-13 / T13 / F
       } finally {
         harness.releaseActive();
         harness.manager.cancelAllAndClear();
-        fs.rmSync(tempDir, { recursive: true, force: true });
+        cleanupDirectory(tempDir);
       }
     });
   });
