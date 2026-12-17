@@ -2,6 +2,26 @@
 
 All notable changes to this project will be documented in this file. See [commit-and-tag-version](https://github.com/absolute-version/commit-and-tag-version) for commit guidelines.
 
+## [0.12.1](https://github.com/sebix7/Prydrive/compare/v0.12.0...v0.12.1) (2026-12-17)
+
+
+### Features
+
+* **downloads:** add session download history and clear action ([5e9cf2e](https://github.com/sebix7/Prydrive/commit/5e9cf2e523a3816299d38bd415644b51809e2f71))
+* **downloads:** hide the transfer widget when the queue empties ([6766037](https://github.com/sebix7/Prydrive/commit/67660373775cdc2725e34586a8daaee0c56b850b))
+
+
+### Bug Fixes
+
+* **downloads:** pin clear history to its activation snapshot ([68b9bb1](https://github.com/sebix7/Prydrive/commit/68b9bb1dca9933315b23848ca2746b544e49c9b1))
+* **downloads:** start a retried transfer after queued work ([55972fa](https://github.com/sebix7/Prydrive/commit/55972fa04bf03fc7ff37d3dfdba693a33e6cb4a2))
+
+
+### Tests
+
+* **downloads:** prove dialog semantics and rendered surfaces ([c6a9f63](https://github.com/sebix7/Prydrive/commit/c6a9f6315139409617fa4eefd828218f8310d170))
+* **downloads:** retry temp dir cleanup while streams close ([e0395e1](https://github.com/sebix7/Prydrive/commit/e0395e1d96c265d94a3c47482dc695268f8b2402))
+
 ## [0.12.0](https://github.com/sebix7/Prydrive/compare/v0.11.3...v0.12.0) (2026-12-14)
 
 
