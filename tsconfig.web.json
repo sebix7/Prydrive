@@ -21,6 +21,7 @@
     "tests/unit/auth-behavior-verification.test.tsx",
     "tests/unit/sign-in-admission.test.tsx",
     "tests/unit/download-modal-verification.test.tsx",
-    "tests/unit/download-surface-verification.test.tsx"
+    "tests/unit/download-surface-verification.test.tsx",
+    "tests/unit/file-size-display.test.tsx"
   ]
 }

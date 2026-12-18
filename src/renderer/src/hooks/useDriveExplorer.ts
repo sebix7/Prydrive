@@ -57,8 +57,9 @@ export function useDriveExplorer(options?: UseDriveExplorerOptions) {
         return;
       }
 
+      const targetFolderId = currentFolder.id;
       const result = await window.api.storage.listDirectory({
-        folderId: currentFolder.id,
+        folderId: targetFolderId,
         pageSize: 50
       });
 
@@ -69,12 +70,14 @@ export function useDriveExplorer(options?: UseDriveExplorerOptions) {
             payload: {
               items: result.data.items,
               nextPageToken: result.data.nextPageToken
-            }
+            },
+            folderId: targetFolderId
           });
         } else {
           dispatch({
             type: 'SET_DIRECTORY_ERROR',
-            payload: result.error?.message || 'Failed to load directory contents'
+            payload: result.error?.message || 'Failed to load directory contents',
+            folderId: targetFolderId
           });
         }
       }
@@ -96,9 +99,10 @@ export function useDriveExplorer(options?: UseDriveExplorerOptions) {
       return;
     }
 
+    const targetFolderId = currentFolder.id;
     dispatch({ type: 'SET_LOADING_MORE', payload: true });
     const result = await window.api.storage.listDirectory({
-      folderId: currentFolder.id,
+      folderId: targetFolderId,
       pageToken: state.nextPageToken,
       pageSize: 50
     });
@@ -109,12 +113,14 @@ export function useDriveExplorer(options?: UseDriveExplorerOptions) {
         payload: {
           items: result.data.items,
           nextPageToken: result.data.nextPageToken
-        }
+        },
+        folderId: targetFolderId
       });
     } else {
       dispatch({
         type: 'SET_DIRECTORY_ERROR',
-        payload: result.error?.message || 'Failed to load additional items'
+        payload: result.error?.message || 'Failed to load additional items',
+        folderId: targetFolderId
       });
     }
   }, [
@@ -202,7 +208,8 @@ export function useDriveExplorer(options?: UseDriveExplorerOptions) {
           payload: {
             items: result.data.items,
             nextPageToken: result.data.nextPageToken
-          }
+          },
+          folderId: targetFolderId
         });
       }
     } catch {

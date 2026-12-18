@@ -270,6 +270,7 @@ const AppShellContent: React.FC<AppShellProps> = ({
             activeNav={state.activeNav}
             language={language}
             theme={theme}
+            isCompactWidth={isCompactWidth}
             onSelectNav={(nav) => dispatch({ type: 'SET_ACTIVE_NAV', payload: nav })}
           />
 

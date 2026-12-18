@@ -134,11 +134,12 @@ describe('Swiss Archive Drive Explorer Table & Selection Helper (Spec 006 US-4, 
       'utf-8'
     );
 
-    it('should eliminate creation date and size columns from sticky header and rows (FR-1, FR-2)', () => {
+    it('should eliminate creation date and standalone size columns from the sticky header and rows (FR-1, FR-2; Spec 015 permits the inline row indicator)', () => {
       expect(explorerSource).not.toContain('explorer_col_created');
       expect(explorerSource).not.toContain('explorer_col_size');
       expect(fileRowSource).not.toContain('formattedCreatedAt');
-      expect(fileRowSource).not.toContain('formattedSize');
+      expect(fileRowSource).not.toContain('w-44');
+      expect(fileRowSource).not.toContain('w-24');
       expect(parentRowSource).not.toContain('w-44');
       expect(parentRowSource).not.toContain('w-24');
     });

@@ -7,6 +7,7 @@ interface WorkspaceCanvasProps {
   activeNav: ActiveNavTab;
   language?: LanguageCode;
   theme?: ThemeMode;
+  isCompactWidth?: boolean;
   onSelectNav?: (nav: ActiveNavTab) => void;
 }
 
@@ -18,7 +19,8 @@ interface WorkspaceCanvasProps {
 export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
   activeNav,
   language = 'en',
-  theme = 'dark'
+  theme = 'dark',
+  isCompactWidth = false
 }) => {
   const isDark = theme === 'dark';
   const resolvedView = resolveWorkspaceView(activeNav);
@@ -32,7 +34,11 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
       }`}
     >
       {resolvedView === 'google-drive' && (
-        <FileExplorer language={language} theme={theme} />
+        <FileExplorer
+          language={language}
+          theme={theme}
+          isCompactWidth={isCompactWidth}
+        />
       )}
     </main>
   );

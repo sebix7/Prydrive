@@ -24,6 +24,13 @@ export interface ExplorerState {
   refreshCounter: number;
 }
 
+export interface ItemSizeSource {
+  readonly isDirectory: boolean;
+  readonly isShortcut: boolean;
+  readonly mimeType: string;
+  readonly sizeBytes: number | null;
+}
+
 export type ExplorerAction =
   | { type: 'SELECT_ITEM'; payload: string | null }
   | { type: 'DOUBLE_CLICK_ITEM'; payload: StorageItem }
@@ -36,12 +43,14 @@ export type ExplorerAction =
   | {
       type: 'SET_DIRECTORY_DATA';
       payload: { items: StorageItem[]; nextPageToken?: string | null };
+      folderId?: string;
     }
   | {
       type: 'APPEND_DIRECTORY_PAGE';
       payload: { items: StorageItem[]; nextPageToken?: string | null };
+      folderId?: string;
     }
-  | { type: 'SET_DIRECTORY_ERROR'; payload: string };
+  | { type: 'SET_DIRECTORY_ERROR'; payload: string; folderId?: string };
 
 export const initialExplorerState: ExplorerState = {
   folderHistory: INITIAL_FOLDER_HISTORY,
@@ -53,6 +62,17 @@ export const initialExplorerState: ExplorerState = {
   errorMessage: null,
   refreshCounter: 0
 };
+
+/**
+ * Returns true when a listing response carries a folder identity that no longer
+ * matches the active folder (Spec 015 FR-12, EC-14).
+ */
+function isStaleFolderResponse(state: ExplorerState, folderId?: string): boolean {
+  if (folderId === undefined) {
+    return false;
+  }
+  return getCurrentFolder(state.folderHistory).id !== folderId;
+}
 
 /**
  * Pure reducer governing explorer selection, folder navigation stack, pagination, error handling, manual refresh, and no-op file double-clicks.
@@ -162,6 +182,9 @@ export function explorerReducer(
         isLoadingMore: action.payload
       };
     case 'SET_DIRECTORY_DATA':
+      if (isStaleFolderResponse(state, action.folderId)) {
+        return state;
+      }
       return {
         ...state,
         items: action.payload.items,
@@ -171,6 +194,9 @@ export function explorerReducer(
         errorMessage: null
       };
     case 'APPEND_DIRECTORY_PAGE': {
+      if (isStaleFolderResponse(state, action.folderId)) {
+        return state;
+      }
       const existingIds = new Set(state.items.map((item) => item.id));
       const newUniqueItems = action.payload.items.filter(
         (item) => !existingIds.has(item.id)
@@ -185,6 +211,9 @@ export function explorerReducer(
       };
     }
     case 'SET_DIRECTORY_ERROR':
+      if (isStaleFolderResponse(state, action.folderId)) {
+        return state;
+      }
       return {
         ...state,
         errorMessage: action.payload,
@@ -336,24 +365,96 @@ export function formatItemCreationDate(isoDateString: string): string {
 }
 
 /**
- * Formats byte values into human-readable units (B, KB, MB, GB).
- * Returns '--' if bytes is null, undefined, or negative (FR-1, EC-1, EC-2).
+ * Validates a provider-reported byte value for display (Spec 015 FR-2, FR-4, EC-5).
+ * Accepts only finite, non-negative safe integers expressed as numbers or
+ * decimal-digit strings after trimming; all other values are unknown.
+ */
+export function normalizeSizeBytes(raw: unknown): number | null {
+  let candidate: number;
+
+  if (typeof raw === 'number') {
+    candidate = raw;
+  } else if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    if (trimmed.length === 0 || !/^\d+$/.test(trimmed)) {
+      return null;
+    }
+    candidate = Number(trimmed);
+  } else {
+    return null;
+  }
+
+  if (
+    !Number.isFinite(candidate) ||
+    !Number.isInteger(candidate) ||
+    candidate < 0 ||
+    !Number.isSafeInteger(candidate)
+  ) {
+    return null;
+  }
+
+  return candidate === 0 ? 0 : candidate;
+}
+
+/**
+ * Formats byte values into human-readable units (B, KB, MB, GB, TB) using base
+ * 1024, at most one decimal place, half-away-from-zero rounding, and no trailing
+ * ".0" (Spec 015 FR-2, FR-5, NFR-1, EC-20). Returns '--' for invalid inputs.
  */
 export function formatItemSize(bytes: number | null | undefined): string {
-  if (bytes === null || bytes === undefined || isNaN(bytes) || bytes < 0) {
+  const validated = normalizeSizeBytes(bytes);
+  if (validated === null) {
     return '--';
   }
 
-  if (bytes === 0) {
+  if (validated === 0) {
     return '0 B';
   }
 
-  const k = 1024;
   const units = ['B', 'KB', 'MB', 'GB', 'TB'];
-  const i = Math.min(Math.floor(Math.log(bytes) / Math.log(k)), units.length - 1);
-  const value = bytes / Math.pow(k, i);
+  let unitIndex = 0;
+  let divisor = 1;
+  while (unitIndex < units.length - 1 && validated >= divisor * 1024) {
+    unitIndex += 1;
+    divisor *= 1024;
+  }
 
-  return `${Number(value.toFixed(1))} ${units[i]}`;
+  let whole = Math.floor(validated / divisor);
+  const remainder = validated - whole * divisor;
+  const scaledRemainder = remainder * 10;
+  let tenths = Math.floor(scaledRemainder / divisor);
+  const leftover = scaledRemainder - tenths * divisor;
+
+  if (leftover * 2 >= divisor) {
+    tenths += 1;
+  }
+  if (tenths === 10) {
+    whole += 1;
+    tenths = 0;
+  }
+
+  const unit = units[unitIndex];
+  if (tenths === 0) {
+    return `${whole} ${unit}`;
+  }
+  return `${whole}.${tenths} ${unit}`;
+}
+
+/**
+ * Resolves the row-level size indicator label (Spec 015 FR-2, FR-3, FR-4, FR-5).
+ * Folders, shortcuts, native Google Workspace items, and unknown sizes show '--'.
+ */
+export function resolveItemSizeLabel(item: ItemSizeSource): string {
+  if (item.isDirectory || item.mimeType === 'application/vnd.google-apps.folder') {
+    return '--';
+  }
+  if (item.isShortcut || item.mimeType === 'application/vnd.google-apps.shortcut') {
+    return '--';
+  }
+  if (item.mimeType.startsWith('application/vnd.google-apps.')) {
+    return '--';
+  }
+  return formatItemSize(item.sizeBytes);
 }
 
 /**
@@ -483,9 +584,8 @@ export function mapGoogleDriveFileToStorageItem(
   const isShortcut = mimeType === 'application/vnd.google-apps.shortcut';
 
   const rawSize = rawFile.size ?? rawFile.quotaBytesUsed;
-  const parsedSize =
-    rawSize !== undefined && rawSize !== null && rawSize !== '' ? Number(rawSize) : null;
-  const sizeBytes = isDirectory || parsedSize === null || isNaN(parsedSize) ? null : parsedSize;
+  const normalizedSize = normalizeSizeBytes(rawSize);
+  const sizeBytes = isDirectory ? null : normalizedSize;
 
   const createdAt = String(rawFile.createdTime || '');
 

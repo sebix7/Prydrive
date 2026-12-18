@@ -14,7 +14,7 @@ import {
   Download
 } from 'lucide-react';
 import type { StorageItem, StorageItemType, ThemeMode, LanguageCode } from '../../../../shared/types';
-import { getRowSelectionClasses } from '../../../../shared/explorer-helpers';
+import { getRowSelectionClasses, resolveItemSizeLabel } from '../../../../shared/explorer-helpers';
 import { getTranslation } from '../../../../shared/i18n/translations';
 
 export interface FileTableRowProps {
@@ -26,6 +26,7 @@ export interface FileTableRowProps {
   onDownload?: (item: StorageItem, targetElement: HTMLElement) => void;
   theme?: ThemeMode;
   language?: LanguageCode;
+  showSize?: boolean;
 }
 
 function renderItemIcon(iconType: StorageItemType): React.ReactNode {
@@ -63,7 +64,8 @@ export const FileTableRow: React.FC<FileTableRowProps> = ({
   onOpenDetails,
   onDownload,
   theme = 'dark',
-  language = 'en'
+  language = 'en',
+  showSize = true
 }) => {
   return (
     <div
@@ -79,10 +81,10 @@ export const FileTableRow: React.FC<FileTableRowProps> = ({
         {renderItemIcon(item.iconType)}
       </div>
 
-      {/* Column 2: Name & Action Buttons (Two-Column Layout with pr-16 clearing sidebar toggle button) */}
-      <div className="flex-1 min-w-0 pr-16 flex items-center justify-between">
+      {/* Column 2: Name, Action Buttons & Trailing Size (Two-Column Layout with pr-16 clearing sidebar toggle button) */}
+      <div className="flex-1 min-w-0 pr-16 flex items-center">
         <span
-          className="truncate font-sans font-medium text-xs"
+          className="flex-1 min-w-0 truncate font-sans font-medium text-xs"
           title={item.name}
         >
           {item.name}
@@ -139,6 +141,15 @@ export const FileTableRow: React.FC<FileTableRowProps> = ({
             <Info className="w-3.5 h-3.5" />
           </button>
         </div>
+
+        {showSize && (
+          <span
+            data-testid="item-size-label"
+            className="ml-2 min-w-[64px] shrink-0 text-right whitespace-nowrap font-mono text-[11px] text-[#7C8087] dark:text-[#6B7280] tabular-nums"
+          >
+            {resolveItemSizeLabel(item)}
+          </span>
+        )}
       </div>
     </div>
   );

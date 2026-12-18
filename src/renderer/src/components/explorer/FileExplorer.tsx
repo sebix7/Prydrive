@@ -18,11 +18,13 @@ import { FloatingTransferTrigger } from '../transfer/FloatingTransferTrigger';
 export interface FileExplorerProps {
   language?: LanguageCode;
   theme?: ThemeMode;
+  isCompactWidth?: boolean;
 }
 
 export const FileExplorer: React.FC<FileExplorerProps> = ({
   language = 'en',
-  theme = 'dark'
+  theme = 'dark',
+  isCompactWidth = false
 }) => {
   const {
     currentFolder,
@@ -377,6 +379,7 @@ export const FileExplorer: React.FC<FileExplorerProps> = ({
                     }}
                     theme={theme}
                     language={language}
+                    showSize={!isCompactWidth}
                   />
                 ))}
                 {isLoadingMore && (
