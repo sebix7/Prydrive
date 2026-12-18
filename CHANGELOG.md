@@ -2,6 +2,13 @@
 
 All notable changes to this project will be documented in this file. See [commit-and-tag-version](https://github.com/absolute-version/commit-and-tag-version) for commit guidelines.
 
+## [0.12.2](https://github.com/sebix7/Prydrive/compare/v0.12.1...v0.12.2) (2026-12-18)
+
+
+### Features
+
+* **explorer:** show inline item sizes in explorer rows ([98b1c96](https://github.com/sebix7/Prydrive/commit/98b1c96a65dff7c97c40bb6d30bbaf09e3c52329))
+
 ## [0.12.1](https://github.com/sebix7/Prydrive/compare/v0.12.0...v0.12.1) (2026-12-17)
 
 
