@@ -184,6 +184,20 @@ export const translations = {
     category_shortcut: 'Shortcut',
     category_file: 'File',
 
+    // Upload Transfers & Folder Creation (Spec 016)
+    upload_error_session_expired: 'Your session has expired or been revoked. Please sign in again.',
+    upload_error_permission_denied: 'Permission denied or the folder is read-only.',
+    upload_error_quota_exceeded: 'Storage or upload quota exceeded.',
+    upload_error_rate_limited: 'Rate limited or too many requests. Please try again later.',
+    upload_error_destination_unavailable: 'The destination folder is unavailable.',
+    upload_error_source_unavailable: 'The source file is unavailable.',
+    upload_error_file_too_large: "The file exceeds Google Drive's 5 TB per-file limit.",
+    upload_error_invalid_folder_name: 'Invalid folder name.',
+    upload_error_network_error: 'Network or server failure.',
+    upload_error_unknown: 'An unknown error occurred.',
+    folder_error_empty_name: 'Folder name cannot be empty.',
+    folder_error_name_conflict: 'A folder or upload with this name already exists.',
+
     // Theme Mode (Spec 005)
     menu_theme: 'Theme',
     theme_light: 'Light',
@@ -373,6 +387,20 @@ export const translations = {
     category_archive: 'Archivo comprimido',
     category_shortcut: 'Acceso directo',
     category_file: 'Archivo',
+
+    // Upload Transfers & Folder Creation (Spec 016)
+    upload_error_session_expired: 'Tu sesión ha expirado o fue revocada. Inicia sesión nuevamente.',
+    upload_error_permission_denied: 'Permiso denegado o la carpeta es de solo lectura.',
+    upload_error_quota_exceeded: 'Cuota de almacenamiento o carga excedida.',
+    upload_error_rate_limited: 'Límite de velocidad o demasiadas solicitudes. Inténtalo nuevamente más tarde.',
+    upload_error_destination_unavailable: 'La carpeta de destino no está disponible.',
+    upload_error_source_unavailable: 'El archivo de origen no está disponible.',
+    upload_error_file_too_large: 'El archivo excede el límite de 5 TB por archivo de Google Drive.',
+    upload_error_invalid_folder_name: 'Nombre de carpeta no válido.',
+    upload_error_network_error: 'Falla de red o del servidor.',
+    upload_error_unknown: 'Ocurrió un error desconocido.',
+    folder_error_empty_name: 'El nombre de la carpeta no puede estar vacío.',
+    folder_error_name_conflict: 'Ya existe una carpeta o carga con este nombre.',
 
     // Theme Mode (Spec 005)
     menu_theme: 'Tema',
