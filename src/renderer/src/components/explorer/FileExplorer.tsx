@@ -14,6 +14,8 @@ import { ExplorerBreadcrumbBar } from './ExplorerBreadcrumbBar';
 import { ItemDetailsPopover } from './ItemDetailsPopover';
 import { WorkspaceExportMenu } from './WorkspaceExportMenu';
 import { FloatingTransferTrigger } from '../transfer/FloatingTransferTrigger';
+import { ExplorerActionsMenu } from './ExplorerActionsMenu';
+import { UnsupportedFolderNotice } from './UnsupportedFolderNotice';
 
 export interface FileExplorerProps {
   language?: LanguageCode;
@@ -28,6 +30,10 @@ export const FileExplorer: React.FC<FileExplorerProps> = ({
 }) => {
   const {
     currentFolder,
+    unsupportedFolderNotice,
+    dismissUnsupportedFolderNotice,
+    handleDrop,
+    handleFilesSelected,
     atRoot,
     items,
     selectedItemId,
@@ -53,6 +59,7 @@ export const FileExplorer: React.FC<FileExplorerProps> = ({
 
   const isDark = theme === 'dark';
   const tableBodyRef = React.useRef<HTMLDivElement>(null);
+  const fileInputRef = React.useRef<HTMLInputElement>(null);
   const anchorElementRef = React.useRef<HTMLElement | null>(null);
 
   // Single popover cardinality state (Spec 011 US-4 / FR-5.2, FR-5.3)
@@ -219,18 +226,67 @@ export const FileExplorer: React.FC<FileExplorerProps> = ({
   return (
     <div
       data-testid="file-explorer"
+      onDragOver={(e) => {
+        if (e.dataTransfer?.types?.includes('Files')) {
+          e.preventDefault();
+        }
+      }}
+      onDrop={(e) => {
+        if (e.dataTransfer?.types?.includes('Files')) {
+          e.preventDefault();
+          void handleDrop(e.dataTransfer);
+        }
+      }}
       className="flex-1 flex flex-col w-full h-full select-none min-w-0 overflow-hidden bg-[#FFFFFF] dark:bg-[#181C23] text-[#111315] dark:text-[#F3F4F6] transition-colors"
     >
-      {/* Persistent 32px Explorer Breadcrumb Bar (Spec 010 FR-1, FR-2, FR-3, FR-4, FR-10) */}
-      <ExplorerBreadcrumbBar
-        folderHistory={folderHistory}
-        onNavigateToCrumb={(targetId) => {
-          const newStack = truncateFolderStack(folderHistory, targetId);
-          navigateToFolderStack(newStack);
+      <input
+        ref={fileInputRef}
+        type="file"
+        multiple
+        data-testid="explorer-file-input"
+        className="hidden"
+        onChange={(e) => {
+          const selected = e.target.files;
+          void handleFilesSelected(selected);
+          e.target.value = '';
         }}
-        language={language}
-        theme={theme}
       />
+      {/* Persistent 32px breadcrumb row hosting the path bar and the right-aligned actions menu (Spec 010 FR-1; Spec 016 FR-1, FR-50, Change 36) */}
+      <div
+        data-testid="explorer-breadcrumb-row"
+        className="flex items-center min-w-0 shrink-0"
+      >
+        <ExplorerBreadcrumbBar
+          folderHistory={folderHistory}
+          onNavigateToCrumb={(targetId) => {
+            const newStack = truncateFolderStack(folderHistory, targetId);
+            navigateToFolderStack(newStack);
+          }}
+          language={language}
+          theme={theme}
+        />
+        <ExplorerActionsMenu
+          language={language}
+          theme={theme}
+          disabled={false}
+          onCreateFolder={() => {
+            // Folder Name Dialog wiring lands with Spec 016 T7.
+          }}
+          onUploadFiles={() => {
+            fileInputRef.current?.click();
+          }}
+        />
+      </div>
+
+      {/* Dismissible Unsupported-Folder Notice directly below the breadcrumb row (FR-51, FR-52) */}
+      {unsupportedFolderNotice && (
+        <UnsupportedFolderNotice
+          kind={unsupportedFolderNotice}
+          language={language}
+          theme={theme}
+          onDismiss={dismissUnsupportedFolderNotice}
+        />
+      )}
 
       {/* Explorer Table Canvas Wrapper hosting scrollable table and Floating Transfer Trigger */}
       <div className="relative flex-1 min-h-0 flex flex-col">
@@ -242,20 +298,6 @@ export const FileExplorer: React.FC<FileExplorerProps> = ({
           onScroll={onTableScroll}
           className="flex-1 flex flex-col overflow-y-auto min-h-0"
         >
-        {/* Compact Sticky Table Header: Strictly Two Columns (Icon and Name per Spec 011 FR-2) */}
-        <div
-          role="row"
-          data-testid="explorer-table-header"
-          className="sticky top-0 z-10 h-9 flex items-center px-3 border-b border-[#C9C6BD] dark:border-[#2C323D] border-l-[3px] border-transparent bg-[#F2F0EA] dark:bg-[#15181E] text-[#7C8087] dark:text-[#6B7280] font-mono text-[11px] font-semibold uppercase tracking-wider shrink-0 transition-colors"
-        >
-          <div className="w-10 text-center shrink-0">
-            {getTranslation(language, 'explorer_col_type')}
-          </div>
-          <div className="flex-1 min-w-0 pr-16">
-            {getTranslation(language, 'explorer_col_name')}
-          </div>
-        </div>
-
         {/* Centered Loading Spinner, Error Banner, Empty Folder State, or Rows */}
         {isLoading ? (
           <div

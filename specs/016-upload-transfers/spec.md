@@ -41,7 +41,7 @@ The goal is a predictable, safe upload and folder-creation flow that matches the
 - **Transfer Modal:** The existing modal that presents transfer activity. It is extended with two tabs: Downloads and Uploads.
 - **Floating Transfer Trigger:** The existing bottom-right transfer widget that presents the active transfer and opens the Transfer Modal.
 - **Session:** A single application run. Upload entries are kept in memory only for the active session.
-- **Explorer Actions Menu:** The sticky menu that replaces the explorer's existing table column header and contains exactly two actions: Create Folder and Upload Files.
+- **Explorer Actions Menu:** The menu in the right corner of the explorer breadcrumb row that contains exactly two actions: Create Folder and Upload Files. It has no separate row of its own.
 - **Folder Name Dialog:** The modal dialog that requests the name of the new folder and provides Create and Cancel actions.
 - **Folder Name Conflict:** An existing active (non-trashed) file or folder in the destination folder, or a name reserved by an in-flight upload to that folder, that has the same Drive name as the requested new folder.
 - **Queue Position:** The 1-based ordinal of a transfer in the single shared active/queued FIFO sequence across downloads and uploads. When an active transfer exists it is position 1, followed by queued transfers in FIFO order.
@@ -52,9 +52,9 @@ The goal is a predictable, safe upload and folder-creation flow that matches the
 
 ### Explorer actions menu
 
-- **FR-1:** THE SYSTEM SHALL replace the explorer's table column header with a sticky Explorer Actions Menu containing exactly two options in this order: Create Folder and Upload Files.
+- **FR-1:** THE SYSTEM SHALL replace the explorer's table column header with an Explorer Actions Menu placed in the right corner of the explorer breadcrumb row (the row that shows the current folder path, such as My Drive), containing exactly two options in this order: Create Folder and Upload Files; the explorer SHALL NOT render a separate row for these actions.
 - **FR-49:** THE SYSTEM SHALL keep the Explorer Actions Menu visible and usable in normal, loading, empty, error, paginated, scrolled, and compact-width explorer states whenever an authenticated user is in a Drive folder; it SHALL disable both options only while the session is signing out or being torn down.
-- **FR-50:** THE SYSTEM SHALL keep the Explorer Actions Menu at the top of the explorer scroll area without horizontal overflow, localize both option labels, and make both options keyboard operable with visible focus states and menu semantics.
+- **FR-50:** THE SYSTEM SHALL keep the Explorer Actions Menu inside the right corner of the breadcrumb row without horizontal overflow and without overlapping the breadcrumb path; when horizontal space is limited, the breadcrumb path SHALL shrink or scroll so the menu stays fully visible and usable; the system SHALL localize both option labels and make both options keyboard operable with visible focus states and menu semantics.
 
 ### Starting uploads
 
@@ -66,7 +66,7 @@ The goal is a predictable, safe upload and folder-creation flow that matches the
 - **FR-7:** THE SYSTEM SHALL accept multiple files in one operation and create one transfer entry per regular file without an application-level file-count cap.
 - **FR-8:** IF one file in a multi-file operation cannot be uploaded, THEN THE SYSTEM SHALL keep the other files eligible to continue.
 - **FR-51:** WHEN the user drops only directories or unsupported non-file content, THE SYSTEM SHALL create no upload entry and SHALL show the Unsupported-Folder Notice only for directories; non-file content such as text or a URL SHALL leave explorer behavior unchanged.
-- **FR-52:** THE SYSTEM SHALL render the Unsupported-Folder Notice as a dismissible inline `role="status"` banner directly below the Explorer Actions Menu, with a localized message for both a mixed drop and a directory-only drop; a newer drop notice SHALL replace the previous notice rather than stack, and the notice SHALL clear when dismissed, when navigating to another folder, or when a subsequent drop contains no unsupported directories.
+- **FR-52:** THE SYSTEM SHALL render the Unsupported-Folder Notice as a dismissible inline `role="status"` banner directly below the breadcrumb row at the top of the explorer content area, with a localized message for both a mixed drop and a directory-only drop; a newer drop notice SHALL replace the previous notice rather than stack, and the notice SHALL clear when dismissed, when navigating to another folder, or when a subsequent drop contains no unsupported directories.
 
 ### Queue and progress
 
@@ -205,10 +205,10 @@ The goal is a predictable, safe upload and folder-creation flow that matches the
 - **EC-38:** The user switches theme or language while the Folder Name Dialog is open -> the dialog updates, keeps the typed name, and preserves focus.
 - **EC-39:** The user submits the Folder Name Dialog multiple times while creation is in progress -> only one folder is created.
 - **EC-40:** The current folder listing contains many items and is scrolled or paginated when the user creates a folder -> the folder is inserted in sorted order, scrolled into view, deduplicated against later page loads, and selection and navigation history remain unchanged.
-- **EC-41:** The explorer is shown in any state -> the old Type/Name column header is replaced by the sticky Explorer Actions Menu with Create Folder and Upload Files always visible in normal and compact widths.
+- **EC-41:** The explorer is shown in any state -> the old Type/Name column header is replaced by the Explorer Actions Menu in the right corner of the breadcrumb row, with Create Folder and Upload Files always visible in normal and compact widths, and no separate actions row is rendered.
 - **EC-42:** A directory-only drop occurs -> no upload is created and the Unsupported-Folder Notice explains that folders are not supported; dropping files without directories clears the notice.
 - **EC-43:** The user dismisses a folder notice with the dismiss control or keyboard -> the notice disappears and does not block explorer actions.
-- **EC-44:** A directory is dropped while the current folder listing is in error or loading -> the notice appears below the actions menu and existing uploads or listing recovery are unaffected.
+- **EC-44:** A directory is dropped while the current folder listing is in error or loading -> the notice appears below the breadcrumb row and existing uploads or listing recovery are unaffected.
 - **EC-45:** A file is deleted, moved, or locked while it is waiting in the queue -> when its turn arrives, before any Drive request, it is marked cancelled with a Source Unavailable reason and notification, and the next queued item starts.
 - **EC-46:** The local source becomes locked or unreadable mid-upload -> the active upload is cancelled with notification, any incomplete Drive file is cleaned up, and the next queued item starts.
 - **EC-47:** Google Drive storage quota or upload quota is exceeded -> the upload fails with a localized quota message, no partial file remains visible, and the queue continues.
@@ -453,6 +453,11 @@ The goal is a predictable, safe upload and folder-creation flow that matches the
     - *Why*: Zero-byte files appear in the explorer and must be uploadable without division-by-zero errors.
 
 35. **Folder refresh failure after successful creation**:
-    - *Question*: What happens when creation succeeds but reloading the listing fails?
-    - *Agreement*: Keep the created folder row visible from the successful response and show a non-blocking localized refresh warning; creation remains successful.
-    - *Why*: Prevents reporting a created folder as failed and keeps the UI consistent.
+   - *Question*: What happens when creation succeeds but reloading the listing fails?
+   - *Agreement*: Keep the created folder row visible from the successful response and show a non-blocking localized refresh warning; creation remains successful.
+   - *Why*: Prevents reporting a created folder as failed and keeps the UI consistent.
+
+36. **Explorer actions menu placement**:
+   - *Question*: Where should the Create Folder and Upload Files options sit, and what happens to the menu row?
+   - *Agreement*: Move both options to the right corner of the explorer breadcrumb row (the row that shows the current folder path, such as My Drive). Remove the separate actions row. The Unsupported-Folder Notice now renders directly below the breadcrumb row at the top of the explorer content area.
+   - *Why*: Frees vertical space for the explorer listing while keeping the actions next to the current folder path.

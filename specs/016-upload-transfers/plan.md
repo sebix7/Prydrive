@@ -10,7 +10,7 @@
 | New IPC channels / preload methods | `UPLOAD_START`, `UPLOAD_CANCEL`, `UPLOAD_RETRY`, `UPLOAD_CLEAR_FINISHED`, `FOLDER_CREATE`, `UPLOAD_PROGRESS_EVENT`, `APP_CLOSE_REQUESTED`/`APP_CLOSE_CONFIRM`/`APP_CLOSE_CANCEL` extended to include uploads and folder creation |
 | New storage-provider requests | `files.create` (folder), `files.create` (media upload with resumable/streaming), `files.list` for name reservation/revalidation |
 | Persistence / Main-process APIs | None. Upload entries exist only in memory for the active session (FR-25, US-7 decision 8) |
-| Renderer layout contracts | `ExplorerActionsMenu` replaces table header; `TransferModal` gains Downloads/Uploads tabs; `FloatingTransferTrigger` extended with upload direction and shared queue positions; `FolderNameDialog` new modal |
+| Renderer layout contracts | `ExplorerActionsMenu` replaces table header and sits in the right corner of the breadcrumb row; `TransferModal` gains Downloads/Uploads tabs; `FloatingTransferTrigger` extended with upload direction and shared queue positions; `FolderNameDialog` new modal |
 | Configuration touch | `tsconfig.web.json` allowlist entries for new rendered `.tsx` test files |
 | Operational note | Restart `pnpm run dev` after implementation because shared code consumed by Main, new IPC channels, and `tsconfig.web.json` change (AGENTS.md rule 10) |
 
@@ -95,10 +95,12 @@ This plan adds upload transfers and folder creation to Prydrive. Uploads stream 
 ### E. Renderer Components (`src/renderer/src/components/`)
 
 - `src/renderer/src/components/explorer/ExplorerActionsMenu.tsx` (new)
-  - Sticky menu replacing table header; two options: Create Folder, Upload Files (FR-1, FR-49, FR-50).
+  - Menu inside the right corner of the explorer breadcrumb row (no separate row); two options: Create Folder, Upload Files (FR-1, FR-49, FR-50).
   - Keyboard operable, visible focus states, menu semantics; visible in all explorer states; disabled only during sign-out/teardown.
+- `src/renderer/src/components/explorer/ExplorerBreadcrumbBar.tsx` (modified)
+  - Breadcrumb path shrinks or scrolls inside the shared row so the right-aligned `ExplorerActionsMenu` stays fully visible (FR-50).
 - `src/renderer/src/components/explorer/UnsupportedFolderNotice.tsx` (new)
-  - Dismissible inline `role="status"` banner below the Explorer Actions Menu; localized message; clears on dismissal, navigation, or clean drop (FR-51, FR-70).
+  - Dismissible inline `role="status"` banner directly below the breadcrumb row at the top of the explorer content area; localized message; clears on dismissal, navigation, or clean drop (FR-51, FR-70).
 - `src/renderer/src/components/modals/FolderNameDialog.tsx` (new)
   - Modal with focus trap; input auto-focused; Create/Cancel; trims input; shows validation/conflict/error messages; preserves name across theme/language (FR-38, FR-41, FR-42, FR-43, FR-44, FR-45, FR-64, FR-65, FR-66, EC-29, EC-30, EC-31, EC-32, EC-33, EC-38).
 - `src/renderer/src/components/transfer/TransferModal.tsx` (modified)
@@ -112,7 +114,7 @@ This plan adds upload transfers and folder creation to Prydrive. Uploads stream 
 - `src/renderer/src/components/shell/AppShell.tsx` (modified)
   - Wire new menu actions and dialog; pass upload/folder-creation callbacks; render `FolderNameDialog`; render tabbed `TransferModal`.
 - `src/renderer/src/components/explorer/FileExplorer.tsx` (modified)
-  - Replace table header with `ExplorerActionsMenu`; render `UnsupportedFolderNotice` below it; wire drop handler; pass upload/folder-creation callbacks.
+  - Wrap `ExplorerBreadcrumbBar` and the right-aligned `ExplorerActionsMenu` in one breadcrumb row (`data-testid="explorer-breadcrumb-row"`); remove the separate actions row from the scroll area; render `UnsupportedFolderNotice` directly below the breadcrumb row; wire drop handler; pass upload/folder-creation callbacks.
 - `src/renderer/src/components/shell/MenuBar.tsx` (modified)
   - No change needed; upload actions live in Explorer Actions Menu (FR-1).
 
@@ -595,13 +597,16 @@ export interface TransferEntry {
 ### C. Explorer Actions Menu Contract
 
 ```
-<explorer-actions-menu data-testid="explorer-actions-menu">
-  <button data-testid="create-folder-btn"> Create Folder / Crear carpeta </button>
-  <button data-testid="upload-files-btn"> Upload Files / Subir archivos </button>
-</explorer-actions-menu>
+<explorer-breadcrumb-row data-testid="explorer-breadcrumb-row" class="flex items-center">
+  <ExplorerBreadcrumbBar (shrinkable min-w-0) />
+  <explorer-actions-menu data-testid="explorer-actions-menu" class="shrink-0">
+    <button data-testid="create-folder-btn"> Create Folder / Crear carpeta </button>
+    <button data-testid="upload-files-btn"> Upload Files / Subir archivos </button>
+  </explorer-actions-menu>
+</explorer-breadcrumb-row>
 ```
 
-Visible in normal, loading, empty, error, paginated, scrolled, compact-width states. Disabled only during sign-out/teardown. Keyboard operable with visible focus.
+No separate actions row exists. The breadcrumb path shrinks or scrolls so the menu stays fully visible without horizontal overflow. Visible in normal, loading, empty, error, paginated, scrolled, compact-width states. Disabled only during sign-out/teardown. Keyboard operable with visible focus.
 
 ### D. Unsupported Folder Notice Contract
 
@@ -688,9 +693,9 @@ All Main → Renderer progress events use `IpcResult`-shaped snapshots (immutabl
     - *Discarded alternative:* Separate confirmation dialog for uploads.
     - *Why:* FR-33 and FR-71 require including uploads and folder creation in the existing close confirmation. Reusing `AppIpcController` avoids duplicate dialogs and keeps one source of truth for close gating.
 
-11. **D11 — `ExplorerActionsMenu` replaces the table header row.**
-    - *Discarded alternative:* Add actions as toolbar buttons above the header.
-    - *Why:* FR-1 explicitly replaces the table column header. The header (`Type` / `Name`) is removed; the sticky menu sits at the top of the scroll area. FR-49 ensures visibility in all explorer states.
+11. **D11 — `ExplorerActionsMenu` replaces the table header row and sits in the right corner of the breadcrumb row (Change 36).**
+    - *Discarded alternative:* Keep a separate sticky actions row above the listing.
+    - *Why:* FR-1 explicitly replaces the table column header, and Change 36 removes the separate actions row to free vertical space. The menu shares the breadcrumb row, right-aligned; the breadcrumb path shrinks or scrolls so the menu stays visible without overlap. FR-49 ensures visibility in all explorer states. The unsupported-folder notice renders directly below the breadcrumb row.
 
 12. **D12 — Tabbed `TransferModal` replaces the single-tab `DownloadQueueModal`.**
     - *Discarded alternative:* Separate modal for uploads.
@@ -782,7 +787,7 @@ Mocked `drive` client:
 
 | Requirement | Implementation artifact | Verifying tests |
 | :--- | :--- | :--- |
-| FR-1 (Explorer Actions Menu: Create Folder, Upload Files) | `ExplorerActionsMenu.tsx`; `FileExplorer.tsx` header replacement | `explorer-actions-menu.test.tsx` |
+| FR-1 (Explorer Actions Menu: Create Folder, Upload Files, right corner of breadcrumb row, no separate row) | `ExplorerActionsMenu.tsx`; `ExplorerBreadcrumbBar.tsx`; `FileExplorer.tsx` breadcrumb row | `explorer-actions-menu.test.tsx`; `explorer-breadcrumbs.test.ts` |
 | FR-2 (Upload Files opens native file picker) | `FileExplorer.tsx` drop/picker handler → `upload:start` IPC | integration: picker cancelled → no entry (EC-7) |
 | FR-3 (Drop files enqueue as independent uploads) | `useDriveExplorer.ts` drop handler; `UploadQueueManager.enqueue` | `upload-queue-manager.test.ts` |
 | FR-4 (Drop directories ignored; files uploaded; notice shown) | `UnsupportedFolderNotice.tsx`; drop handler filters directories | `unsupported-folder-notice.test.tsx` |
@@ -831,9 +836,9 @@ Mocked `drive` client:
 | FR-47 (Folder creation doesn't alter transfers) | Separate manager; no queue manager calls | `folder-creation-manager.test.ts` (EC-35) |
 | FR-48 (Selection, navigation history unchanged) | `useDriveExplorer` state untouched by creation | `folder-creation-manager.test.ts` |
 | FR-49 (Menu visible in all explorer states; disabled only on teardown) | `ExplorerActionsMenu.tsx` rendering | `explorer-actions-menu.test.tsx` |
-| FR-50 (Menu top of scroll area; localized; keyboard operable) | `ExplorerActionsMenu.tsx` markup | `explorer-actions-menu.test.tsx` |
+| FR-50 (Menu in right corner of breadcrumb row, no overflow/overlap; localized; keyboard operable) | `ExplorerActionsMenu.tsx` + `ExplorerBreadcrumbBar.tsx` markup | `explorer-actions-menu.test.tsx`; `explorer-breadcrumbs.test.ts` |
 | FR-51 (Directory-only drop: no entry; notice for directories; non-file unchanged) | Drop handler + `UnsupportedFolderNotice` | `unsupported-folder-notice.test.tsx` (EC-28, EC-42) |
-| FR-52 (Notice: dismissible role=status; localized; replace-not-stack; clears) | `UnsupportedFolderNotice.tsx` | `unsupported-folder-notice.test.tsx` (EC-43, EC-44) |
+| FR-52 (Notice: directly below breadcrumb row; dismissible role=status; localized; replace-not-stack; clears) | `UnsupportedFolderNotice.tsx`; `FileExplorer.tsx` placement | `unsupported-folder-notice.test.tsx` (EC-43, EC-44) |
 | FR-53 (Floating trigger: direction, name, progress, queue position, total count) | `FloatingTransferTrigger.tsx` extensions | `floating-transfer-trigger-upload.test.tsx` (EC-69, EC-70) |
 | FR-54 (Any batch count; 5 TB per-file limit; file-too-large before transfer) | `UploadQueueManager.enqueue` + size pre-check | `upload-queue-manager.test.ts` (EC-51, EC-52) |
 | FR-55 (Bounded chunk streaming; 100 ms responsiveness) | `streamFileUpload` `fs.createReadStream` chunks | `upload-queue-manager.test.ts` (EC-20) |

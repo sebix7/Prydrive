@@ -20,6 +20,7 @@ import {
   streamFileDownload,
   streamFolderArchiveDownload
 } from '../operations/download-stream';
+import { TransferQueueCoordinator } from './transfer-queue-coordinator';
 
 export class DownloadQueueManager {
   private queue: DownloadTransferItem[] = [];
@@ -41,17 +42,28 @@ export class DownloadQueueManager {
   private readonly tokenStorage: TokenStorage;
   private readonly googleClient: GoogleAuthClient;
   private readonly now: () => number;
+  private readonly coordinator?: TransferQueueCoordinator;
 
   constructor(
     settingsStorage?: DownloadSettingsStorage,
     tokenStorage?: TokenStorage,
     googleClient?: GoogleAuthClient,
-    now: () => number = Date.now
+    now: () => number = Date.now,
+    coordinator?: TransferQueueCoordinator
   ) {
     this.settingsStorage = settingsStorage || new DownloadSettingsStorage();
     this.tokenStorage = tokenStorage || new TokenStorage();
     this.googleClient = googleClient || new GoogleAuthClient();
     this.now = now;
+    this.coordinator = coordinator;
+
+    if (this.coordinator) {
+      this.coordinator.onReleased((releasedOwner) => {
+        if (releasedOwner !== 'download') {
+          void this.processQueue();
+        }
+      });
+    }
   }
 
   get isMonitoring(): boolean {
@@ -339,8 +351,19 @@ export class DownloadQueueManager {
       return;
     }
 
+    let acquired = false;
+    if (this.coordinator) {
+      if (!this.coordinator.tryAcquire('download')) {
+        return;
+      }
+      acquired = true;
+    }
+
     const nextItem = this.queue.find((item) => item.status === 'queued');
     if (!nextItem) {
+      if (acquired) {
+        this.coordinator?.release('download');
+      }
       return;
     }
 
@@ -458,6 +481,9 @@ export class DownloadQueueManager {
       }
       if (this.activeTransfer === nextItem) {
         this.activeTransfer = null;
+      }
+      if (acquired) {
+        this.coordinator?.release('download');
       }
       if (!this.hasInFlightTransfers()) {
         this.stopMonitoringTimer();

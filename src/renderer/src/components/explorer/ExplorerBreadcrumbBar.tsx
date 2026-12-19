@@ -146,7 +146,7 @@ export const ExplorerBreadcrumbBar: React.FC<ExplorerBreadcrumbBarProps> = ({
     : [{ id: 'root', name: 'My Drive' }];
 
   return (
-    <div className="relative w-full min-w-0 flex items-center shrink-0">
+    <div className="relative flex-1 min-w-0 flex items-center">
       {/* Left Scroll Chevron Button (appears when overflowed to the left) */}
       {canScrollLeft && (
         <button

@@ -197,6 +197,10 @@ export const translations = {
     upload_error_unknown: 'An unknown error occurred.',
     folder_error_empty_name: 'Folder name cannot be empty.',
     folder_error_name_conflict: 'A folder or upload with this name already exists.',
+    explorer_action_create_folder: 'Create Folder',
+    explorer_action_upload_files: 'Upload Files',
+    upload_notice_mixed: 'Folders are not supported. Only the files were uploaded.',
+    upload_notice_directories_only: 'Folders are not supported. Drop files instead.',
 
     // Theme Mode (Spec 005)
     menu_theme: 'Theme',
@@ -401,6 +405,10 @@ export const translations = {
     upload_error_unknown: 'Ocurrió un error desconocido.',
     folder_error_empty_name: 'El nombre de la carpeta no puede estar vacío.',
     folder_error_name_conflict: 'Ya existe una carpeta o carga con este nombre.',
+    explorer_action_create_folder: 'Crear carpeta',
+    explorer_action_upload_files: 'Subir archivos',
+    upload_notice_mixed: 'Las carpetas no son compatibles. Solo se subieron los archivos.',
+    upload_notice_directories_only: 'Las carpetas no son compatibles. Arrastra archivos en su lugar.',
 
     // Theme Mode (Spec 005)
     menu_theme: 'Tema',

@@ -16,6 +16,11 @@ export const IPC_CHANNELS = {
   DOWNLOAD_PROGRESS_EVENT: 'download:progress-event',
   DOWNLOAD_VERIFY_IN_FLIGHT: 'download:verify-in-flight',
   DOWNLOAD_REMOTE_DELETED_EVENT: 'download:remote-deleted-event',
+  UPLOAD_START: 'upload:start',
+  UPLOAD_CANCEL: 'upload:cancel',
+  UPLOAD_RETRY: 'upload:retry',
+  UPLOAD_CLEAR_FINISHED: 'upload:clear-finished',
+  UPLOAD_PROGRESS_EVENT: 'upload:progress-event',
   APP_CLOSE_REQUESTED: 'app:close-requested',
   APP_CLOSE_CONFIRM: 'app:close-confirm',
   APP_CLOSE_CANCEL: 'app:close-cancel'

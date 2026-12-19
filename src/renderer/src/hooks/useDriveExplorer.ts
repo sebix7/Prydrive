@@ -1,5 +1,15 @@
-import React, { useReducer, useEffect, useCallback, useMemo, useRef } from 'react';
-import type { StorageItem, FolderCrumb, FolderMetrics } from '../../../shared/types';
+import React, { useReducer, useEffect, useCallback, useMemo, useRef, useState } from 'react';
+import type {
+  StorageItem,
+  FolderCrumb,
+  FolderMetrics,
+  UnsupportedFolderNoticeKind
+} from '../../../shared/types';
+import {
+  classifyDroppedEntries,
+  type DroppedEntryDescriptor,
+  type DroppedUploadFile
+} from '../../../shared/upload-drop';
 import {
   type ExplorerState,
   type ExplorerAction,
@@ -38,7 +48,10 @@ export function useDriveExplorer(options?: UseDriveExplorerOptions) {
   const activeFolderIdRef = useRef<string>(initialExplorerState.folderHistory[0].id);
 
   const currentFolder = getCurrentFolder(state.folderHistory);
+  const currentFolderId = currentFolder.id;
   activeFolderIdRef.current = currentFolder.id;
+  const [unsupportedFolderNotice, setUnsupportedFolderNotice] =
+    useState<UnsupportedFolderNoticeKind | null>(null);
   const atRoot = isAtRootDirectory(state.folderHistory);
   const metrics = useMemo(
     () => calculateFolderMetrics(state.items),
@@ -88,6 +101,129 @@ export function useDriveExplorer(options?: UseDriveExplorerOptions) {
       isMounted = false;
     };
   }, [currentFolder.id, state.refreshCounter]);
+
+  // A newer navigation always clears a pending unsupported-folder notice (FR-52).
+  useEffect(() => {
+    setUnsupportedFolderNotice(null);
+  }, [currentFolderId]);
+
+  const dismissUnsupportedFolderNotice = useCallback((): void => {
+    setUnsupportedFolderNotice(null);
+  }, []);
+
+  const enqueueFiles = useCallback(
+    async (
+      files: DroppedUploadFile[],
+      destinationFolderId: string,
+      destinationFolderName: string
+    ): Promise<void> => {
+      for (const file of files) {
+        if (!window.api?.upload?.startUpload) {
+          return;
+        }
+        await window.api.upload.startUpload({
+          sourcePath: file.path,
+          name: file.name,
+          size: file.size,
+          destinationFolderId,
+          destinationFolderName
+        });
+      }
+    },
+    []
+  );
+
+  /**
+   * Handles a native drop on the explorer (FR-3, FR-4, FR-51, FR-52).
+   * The destination folder is captured synchronously before any await so
+   * later navigation cannot change where the files are uploaded (FR-5, FR-6).
+   */
+  const handleDrop = useCallback(
+    async (dataTransfer: DataTransfer | null): Promise<void> => {
+      if (!dataTransfer) {
+        return;
+      }
+      const descriptors: DroppedEntryDescriptor[] = [];
+      const items = dataTransfer.items ? Array.from(dataTransfer.items) : [];
+
+      if (items.length > 0) {
+        for (const item of items) {
+          if (item.kind !== 'file') {
+            descriptors.push({ kind: 'other' });
+            continue;
+          }
+          const entry = item.webkitGetAsEntry?.();
+          if (entry?.isDirectory) {
+            descriptors.push({ kind: 'directory' });
+            continue;
+          }
+          const file = item.getAsFile();
+          if (!file) {
+            descriptors.push({ kind: 'other' });
+            continue;
+          }
+          const filePath = (file as File & { path?: string }).path || '';
+          descriptors.push({
+            kind: filePath ? 'file' : 'other',
+            name: file.name,
+            path: filePath,
+            size: file.size
+          });
+        }
+      } else if (dataTransfer.files) {
+        for (const file of Array.from(dataTransfer.files)) {
+          const filePath = (file as File & { path?: string }).path || '';
+          descriptors.push({
+            kind: filePath ? 'file' : 'other',
+            name: file.name,
+            path: filePath,
+            size: file.size
+          });
+        }
+      }
+
+      const decision = classifyDroppedEntries(descriptors);
+      if (decision.notice) {
+        setUnsupportedFolderNotice(decision.notice);
+      } else if (decision.clearNotice) {
+        setUnsupportedFolderNotice(null);
+      }
+      if (decision.files.length === 0) {
+        return;
+      }
+
+      const destinationFolderId = currentFolderId;
+      const destinationFolderName = currentFolder.name;
+      await enqueueFiles(decision.files, destinationFolderId, destinationFolderName);
+    },
+    [currentFolderId, currentFolder.name, enqueueFiles]
+  );
+
+  /**
+   * Enqueues files chosen with the native files-only picker (FR-2, EC-7).
+   * Cancelling the picker yields no files and creates no entry.
+   */
+  const handleFilesSelected = useCallback(
+    async (fileList: ArrayLike<File> | null): Promise<void> => {
+      if (!fileList || fileList.length === 0) {
+        return;
+      }
+      const files: DroppedUploadFile[] = [];
+      for (const file of Array.from(fileList)) {
+        const filePath = (file as File & { path?: string }).path || '';
+        if (filePath) {
+          files.push({ name: file.name, path: filePath, size: file.size });
+        }
+      }
+      if (files.length === 0) {
+        return;
+      }
+      const destinationFolderId = currentFolderId;
+      const destinationFolderName = currentFolder.name;
+      await enqueueFiles(files, destinationFolderId, destinationFolderName);
+    },
+    [currentFolderId, currentFolder.name, enqueueFiles]
+  );
 
   const loadMoreItems = useCallback(async () => {
     if (
@@ -220,6 +356,11 @@ export function useDriveExplorer(options?: UseDriveExplorerOptions) {
   return {
     folderHistory: state.folderHistory,
     currentFolder,
+    currentFolderId,
+    unsupportedFolderNotice,
+    dismissUnsupportedFolderNotice,
+    handleDrop,
+    handleFilesSelected,
     atRoot,
     items: state.items,
     selectedItemId: state.selectedItemId,

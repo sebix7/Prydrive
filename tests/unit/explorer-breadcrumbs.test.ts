@@ -105,12 +105,13 @@ describe('Explorer Navigation Breadcrumbs (Spec 010 US-1, US-2 / T1, T2 / FR-1, 
       expect(explorerSource).toContain('ExplorerBreadcrumbBar');
     });
 
-    it('should place ExplorerBreadcrumbBar immediately above the table header', () => {
+    it('should share the breadcrumb row with the right-aligned explorer actions menu (Spec 016 FR-1, FR-50, Change 36)', () => {
+      const rowIndex = explorerSource.indexOf('data-testid="explorer-breadcrumb-row"');
       const breadcrumbIndex = explorerSource.indexOf('<ExplorerBreadcrumbBar');
-      const headerIndex = explorerSource.indexOf('data-testid="explorer-table-header"');
-      expect(breadcrumbIndex).toBeGreaterThan(-1);
-      expect(headerIndex).toBeGreaterThan(-1);
-      expect(breadcrumbIndex).toBeLessThan(headerIndex);
+      const headerIndex = explorerSource.indexOf('<ExplorerActionsMenu');
+      expect(rowIndex).toBeGreaterThan(-1);
+      expect(breadcrumbIndex).toBeGreaterThan(rowIndex);
+      expect(headerIndex).toBeGreaterThan(breadcrumbIndex);
     });
 
     it('should preserve ParentNavRow (...) inside the file table', () => {

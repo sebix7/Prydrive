@@ -93,6 +93,11 @@ const createExplorerContext = (
 ): DriveExplorerContextType => ({
   folderHistory: [{ id: 'root', name: 'My Drive' }],
   currentFolder: { id: 'root', name: 'My Drive' },
+  currentFolderId: 'root',
+  unsupportedFolderNotice: null,
+  dismissUnsupportedFolderNotice: noop,
+  handleDrop: asyncNoop,
+  handleFilesSelected: asyncNoop,
   atRoot: true,
   items: contextItems,
   selectedItemId: null,
@@ -662,18 +667,18 @@ describe('Spec 015 file and folder size display (US-1 / T1)', () => {
       expect(countOccurrences(compact, /data-testid="explorer-row-/g)).toBe(items.length);
     });
 
-    it('keeps the two-column header with no size heading in both languages', () => {
+    it('keeps the Explorer Actions Menu with no size heading in both languages (Spec 016 FR-1)', () => {
       for (const language of ['en', 'es'] as LanguageCode[]) {
         const html = renderExplorer(createExplorerContext(items), { language });
-        const headerStart = html.indexOf('data-testid="explorer-table-header"');
+        const headerStart = html.indexOf('data-testid="explorer-actions-menu"');
         const headerEnd = html.indexOf('data-testid="explorer-row-folder-1"', headerStart);
 
         expect(headerStart).toBeGreaterThan(-1);
         expect(headerEnd).toBeGreaterThan(headerStart);
 
         const header = html.slice(headerStart, headerEnd);
-        expect(header).toContain(language === 'en' ? '>Type<' : '>Tipo<');
-        expect(header).toContain(language === 'en' ? '>Name<' : '>Nombre<');
+        expect(header).toContain(language === 'en' ? 'Create Folder' : 'Crear carpeta');
+        expect(header).toContain(language === 'en' ? 'Upload Files' : 'Subir archivos');
         expect(header).not.toContain('>Size<');
         expect(header).not.toContain('>Tamaño<');
         expect(header).not.toContain('item-size-label');

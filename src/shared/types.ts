@@ -135,6 +135,48 @@ export interface DownloadTransferItem {
   exportMimeType?: string;
 }
 
+export type TransferDirection = 'download' | 'upload';
+
+export interface UploadTransferItem {
+  id: string;
+  direction: 'upload';
+  sourcePath: string;
+  name: string;
+  resolvedName: string;
+  nameReservationId: string;
+  size: number;
+  transferredBytes: number;
+  totalBytes: number | null;
+  progressPercent: number;
+  status: TransferStatus;
+  destinationFolderId: string;
+  destinationFolderName: string;
+  error?: string;
+  startedAt?: number;
+  createdAt?: number;
+  terminalAt?: number;
+}
+
+export interface UploadStartParams {
+  sourcePath: string;
+  name: string;
+  size: number;
+  destinationFolderId: string;
+  destinationFolderName: string;
+}
+
+export type UnsupportedFolderNoticeKind = 'mixed' | 'directories_only';
+
+export interface FolderCreateParams {
+  name: string;
+  parentFolderId: string;
+}
+
+export interface FolderCreateResult {
+  id: string;
+  name: string;
+}
+
 export interface DownloadSettings {
   defaultDownloadPath: string;
   systemDefaultDownloadPath?: string;

@@ -95,8 +95,8 @@ describe('Download Action Button & Row Clearance Flow (Spec 012 US-1 / T1 / FR-1
       expect(explorerSource).toContain('onDownload=');
     });
 
-    it('should apply pr-16 clearance to table header and parent nav row', () => {
-      expect(explorerSource).toContain('pr-16');
+    it('should apply pr-16 clearance to file rows and parent nav row', () => {
+      expect(fileRowSource).toContain('pr-16');
       expect(parentRowSource).toContain('pr-16');
     });
   });

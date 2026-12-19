@@ -10,7 +10,9 @@ import type {
   DownloadStartParams,
   DownloadTransferItem,
   DownloadSettings,
-  RemovedDownloadNotice
+  RemovedDownloadNotice,
+  UploadStartParams,
+  UploadTransferItem
 } from '../shared/types';
 
 export const api = {
@@ -51,6 +53,29 @@ export const api = {
     },
     listDirectory: (params?: ListDirectoryParams): Promise<IpcResult<ListDirectoryResult>> => {
       return ipcRenderer.invoke(IPC_CHANNELS.STORAGE_LIST_DIRECTORY, params);
+    }
+  },
+  upload: {
+    startUpload: (params: UploadStartParams): Promise<IpcResult<UploadTransferItem>> => {
+      return ipcRenderer.invoke(IPC_CHANNELS.UPLOAD_START, params);
+    },
+    cancelUpload: (transferId: string): Promise<IpcResult<void>> => {
+      return ipcRenderer.invoke(IPC_CHANNELS.UPLOAD_CANCEL, transferId);
+    },
+    retryUpload: (transferId: string): Promise<IpcResult<void>> => {
+      return ipcRenderer.invoke(IPC_CHANNELS.UPLOAD_RETRY, transferId);
+    },
+    clearFinishedUploads: (): Promise<IpcResult<void>> => {
+      return ipcRenderer.invoke(IPC_CHANNELS.UPLOAD_CLEAR_FINISHED);
+    },
+    onProgress: (callback: (item: UploadTransferItem) => void): (() => void) => {
+      const listener = (_event: Electron.IpcRendererEvent, item: UploadTransferItem): void => {
+        callback(item);
+      };
+      ipcRenderer.on(IPC_CHANNELS.UPLOAD_PROGRESS_EVENT, listener);
+      return () => {
+        ipcRenderer.removeListener(IPC_CHANNELS.UPLOAD_PROGRESS_EVENT, listener);
+      };
     }
   },
   download: {

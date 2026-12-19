@@ -8,7 +8,9 @@ import type {
   DownloadStartParams,
   DownloadTransferItem,
   DownloadSettings,
-  RemovedDownloadNotice
+  RemovedDownloadNotice,
+  UploadStartParams,
+  UploadTransferItem
 } from '../shared/types';
 
 export interface ElectronApi {
@@ -26,6 +28,13 @@ export interface ElectronApi {
   storage: {
     getQuota: () => Promise<IpcResult<StorageQuota>>;
     listDirectory: (params?: ListDirectoryParams) => Promise<IpcResult<ListDirectoryResult>>;
+  };
+  upload: {
+    startUpload: (params: UploadStartParams) => Promise<IpcResult<UploadTransferItem>>;
+    cancelUpload: (transferId: string) => Promise<IpcResult<void>>;
+    retryUpload: (transferId: string) => Promise<IpcResult<void>>;
+    clearFinishedUploads: () => Promise<IpcResult<void>>;
+    onProgress: (callback: (item: UploadTransferItem) => void) => () => void;
   };
   download: {
     startDownload: (params: DownloadStartParams) => Promise<IpcResult<DownloadTransferItem>>;

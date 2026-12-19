@@ -22,6 +22,8 @@
     "tests/unit/sign-in-admission.test.tsx",
     "tests/unit/download-modal-verification.test.tsx",
     "tests/unit/download-surface-verification.test.tsx",
-    "tests/unit/file-size-display.test.tsx"
+    "tests/unit/file-size-display.test.tsx",
+    "tests/unit/explorer-actions-menu.test.tsx",
+    "tests/unit/unsupported-folder-notice.test.tsx"
   ]
 }

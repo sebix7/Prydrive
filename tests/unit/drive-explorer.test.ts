@@ -43,21 +43,27 @@ describe('Swiss Archive Drive Explorer Table & Selection Helper (Spec 006 US-4, 
       resolve(__dirname, '../../src/renderer/src/components/explorer/FileExplorer.tsx'),
       'utf-8'
     );
+    const actionsMenuSource = readFileSync(
+      resolve(__dirname, '../../src/renderer/src/components/explorer/ExplorerActionsMenu.tsx'),
+      'utf-8'
+    );
 
     it('should render elevated table container with #FFFFFF (light) and #181C23 (dark)', () => {
       expect(explorerSource).toContain('bg-[#FFFFFF]');
       expect(explorerSource).toContain('dark:bg-[#181C23]');
     });
 
-    it('should render 36px sticky header with uppercase monospace typography and secondary surface', () => {
-      expect(explorerSource).toContain('sticky top-0');
-      expect(explorerSource).toContain('h-9');
-      expect(explorerSource).toContain('font-mono');
-      expect(explorerSource).toContain('uppercase');
-      expect(explorerSource).toContain('bg-[#F2F0EA]');
-      expect(explorerSource).toContain('dark:bg-[#15181E]');
-      expect(explorerSource).toContain('border-[#C9C6BD]');
-      expect(explorerSource).toContain('dark:border-[#2C323D]');
+    it('should render the 32px Explorer Actions Menu in the right corner of the breadcrumb row with secondary surface (Spec 016 FR-1, Change 36)', () => {
+      expect(explorerSource).toContain('<ExplorerActionsMenu');
+      expect(actionsMenuSource).not.toContain('sticky top-0');
+      expect(actionsMenuSource).toContain('h-8');
+      expect(actionsMenuSource).toContain('shrink-0');
+      expect(actionsMenuSource).toContain('font-mono');
+      expect(actionsMenuSource).toContain('uppercase');
+      expect(actionsMenuSource).toContain('bg-[#F2F0EA]');
+      expect(actionsMenuSource).toContain('dark:bg-[#15181E]');
+      expect(actionsMenuSource).toContain('border-[#C9C6BD]');
+      expect(actionsMenuSource).toContain('dark:border-[#2C323D]');
     });
 
     it('should render Swiss Archive empty, loading, and error states with 6px-radius badges and Klein Blue retry button', () => {
@@ -144,10 +150,19 @@ describe('Swiss Archive Drive Explorer Table & Selection Helper (Spec 006 US-4, 
       expect(parentRowSource).not.toContain('w-24');
     });
 
-    it('should render two-column sticky header: Icon w-10 and Name flex-1 (FR-2)', () => {
-      expect(explorerSource).toContain('w-10 text-center shrink-0');
-      expect(explorerSource).toContain('flex-1 min-w-0');
-      expect(explorerSource).toContain('explorer_col_name');
+    it('should replace the old column header with the Explorer Actions Menu in order (FR-2; Spec 016 FR-1)', () => {
+      expect(explorerSource).not.toContain('explorer_col_type');
+      expect(explorerSource).not.toContain('explorer_col_name');
+      expect(explorerSource).toContain('<ExplorerActionsMenu');
+      const createPos = explorerSource.indexOf('create-folder-btn');
+      const menuSource = readFileSync(
+        resolve(__dirname, '../../src/renderer/src/components/explorer/ExplorerActionsMenu.tsx'),
+        'utf-8'
+      );
+      expect(createPos).toBe(-1);
+      expect(menuSource.indexOf('data-testid="create-folder-btn"')).toBeLessThan(
+        menuSource.indexOf('data-testid="upload-files-btn"')
+      );
     });
   });
 

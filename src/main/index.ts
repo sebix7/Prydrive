@@ -5,14 +5,18 @@ import { join } from 'path';
 import { AuthIpcController } from './ipc/auth-ipc';
 import { StorageIpcController } from './ipc/storage-ipc';
 import { DownloadIpcController } from './ipc/download-ipc';
+import { UploadIpcController } from './ipc/upload-ipc';
 import { AppIpcController } from './ipc/app-ipc';
 import { GoogleAuthClient } from './core/google-client';
 import { TokenStorage } from './core/token-storage';
 import { DownloadSettingsStorage } from './core/download-settings-storage';
 import { DownloadQueueManager } from './core/download-queue-manager';
+import { UploadQueueManager } from './core/upload-queue-manager';
+import { TransferQueueCoordinator } from './core/transfer-queue-coordinator';
 
 let mainWindow: BrowserWindow | null = null;
 let downloadController: DownloadIpcController | null = null;
+let uploadController: UploadIpcController | null = null;
 let appController: AppIpcController | null = null;
 
 function getAppIcon(): string | undefined {
@@ -61,6 +65,7 @@ function createWindow(): void {
   }
 
   downloadController?.setMainWindow(mainWindow);
+  uploadController?.setMainWindow(mainWindow);
   appController?.setMainWindow(mainWindow);
 }
 
@@ -69,10 +74,19 @@ app.whenReady().then(() => {
   const sharedTokenStorage = new TokenStorage();
   const sharedGoogleClient = new GoogleAuthClient();
   const sharedDownloadSettings = new DownloadSettingsStorage();
+  const sharedTransferCoordinator = new TransferQueueCoordinator();
   const sharedDownloadQueue = new DownloadQueueManager(
     sharedDownloadSettings,
     sharedTokenStorage,
-    sharedGoogleClient
+    sharedGoogleClient,
+    Date.now,
+    sharedTransferCoordinator
+  );
+  const sharedUploadQueue = new UploadQueueManager(
+    sharedTokenStorage,
+    sharedGoogleClient,
+    Date.now,
+    sharedTransferCoordinator
   );
 
   // Register IPC controllers
@@ -89,6 +103,9 @@ app.whenReady().then(() => {
 
   downloadController = new DownloadIpcController(sharedDownloadQueue, sharedDownloadSettings);
   downloadController.register();
+
+  uploadController = new UploadIpcController(sharedUploadQueue);
+  uploadController.register();
 
   appController = new AppIpcController(sharedDownloadQueue);
   appController.register();
