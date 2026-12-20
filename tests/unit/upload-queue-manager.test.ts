@@ -895,6 +895,133 @@ describe('UploadQueueManager processing, progress, cancel, retry, cleanup (Spec 
     expect(deleteCalls).toContain('drive-active');
   });
 
+  it('retries incomplete-file cleanup before emitting the terminal cancelled state (FR-20, FR-61, EC-12)', async () => {
+    let firstSignal: AbortSignal | undefined;
+    const { manager, deleteCalls } = createManager({
+      deleteFailures: 1,
+      onCreate: async (createParams, signal) => {
+        const name = (createParams.requestBody as { name: string }).name;
+        firstSignal = signal;
+        await new Promise<void>((resolve) => {
+          if (signal?.aborted) {
+            resolve();
+            return;
+          }
+          signal?.addEventListener('abort', () => resolve(), { once: true });
+        });
+        return { data: { id: 'drive-partial', name } };
+      }
+    });
+    const snapshots: UploadTransferItem[] = [];
+    manager.onProgress((item) => snapshots.push(item));
+
+    const item = await manager.enqueue(
+      params({ name: 'partial.txt', sourcePath: createTempFile('partial.txt', Buffer.from('partial')) })
+    );
+    await flush();
+    expect(manager.getQueue().find((entry) => entry.id === item.id)!.status).toBe('downloading');
+
+    manager.cancel(item.id);
+    expect(firstSignal?.aborted).toBe(true);
+    // FR-61: the terminal cancelled state is not emitted before cleanup is confirmed.
+    expect(snapshots.filter((entry) => entry.status === 'cancelled')).toHaveLength(0);
+    expect(deleteCalls).toHaveLength(0);
+
+    await waitForIdle(manager);
+    expect(deleteCalls).toEqual(['drive-partial', 'drive-partial']);
+    const cancelledSnapshots = snapshots.filter((entry) => entry.id === item.id && entry.status === 'cancelled');
+    expect(cancelledSnapshots).toHaveLength(1);
+    expect(cancelledSnapshots[0].terminalAt).toBeDefined();
+  });
+
+  it('keeps an upload cancelled and never completed when cleanup fails repeatedly (FR-61, NFR-7)', async () => {
+    const { manager, deleteCalls } = createManager({
+      deleteFailures: 10,
+      onCreate: async (createParams, signal) => {
+        const name = (createParams.requestBody as { name: string }).name;
+        await new Promise<void>((resolve) => {
+          if (signal?.aborted) {
+            resolve();
+            return;
+          }
+          signal?.addEventListener('abort', () => resolve(), { once: true });
+        });
+        return { data: { id: 'drive-stuck', name } };
+      }
+    });
+    const snapshots: UploadTransferItem[] = [];
+    manager.onProgress((item) => snapshots.push(item));
+
+    const item = await manager.enqueue(
+      params({ name: 'stuck.txt', sourcePath: createTempFile('stuck.txt', Buffer.from('stuck')) })
+    );
+    await flush();
+    manager.cancel(item.id);
+    await waitForIdle(manager);
+
+    expect(deleteCalls).toEqual(['drive-stuck', 'drive-stuck', 'drive-stuck']);
+    const finished = manager.getQueue().find((entry) => entry.id === item.id)!;
+    expect(finished.status).toBe('cancelled');
+    expect(finished.terminalAt).toBeDefined();
+    expect(snapshots.some((entry) => entry.id === item.id && entry.status === 'completed')).toBe(false);
+  });
+
+  it('cancelAllAndClear removes the queue and emits no resurfacing snapshot after clearing (FR-32, FR-25)', async () => {
+    const { manager, deleteCalls } = createManager({
+      onCreate: async (createParams, signal) => {
+        const name = (createParams.requestBody as { name: string }).name;
+        await new Promise<void>((resolve) => {
+          if (signal?.aborted) {
+            resolve();
+            return;
+          }
+          signal?.addEventListener('abort', () => resolve(), { once: true });
+        });
+        return { data: { id: 'drive-active', name } };
+      }
+    });
+    const snapshots: UploadTransferItem[] = [];
+    manager.onProgress((item) => snapshots.push(item));
+
+    await manager.enqueue(
+      params({ name: 'active.txt', sourcePath: createTempFile('active.txt', Buffer.from('active')) })
+    );
+    await manager.enqueue(
+      params({ name: 'queued.txt', sourcePath: createTempFile('queued.txt', Buffer.from('queued')) })
+    );
+    await flush();
+    expect(snapshots.length).toBeGreaterThan(0);
+
+    manager.cancelAllAndClear();
+    const snapshotsAfterClear = snapshots.length;
+    await flush();
+    await flush();
+
+    expect(deleteCalls).toContain('drive-active');
+    expect(manager.getQueue()).toEqual([]);
+    expect(manager.hasInFlightTransfers()).toBe(false);
+    expect(snapshots.slice(snapshotsAfterClear)).toEqual([]);
+  });
+
+  it('keeps upload entries session-only in memory with no persistence API (FR-25, EC-24)', async () => {
+    const { manager } = createManager();
+    await manager.enqueue(
+      params({ name: 'session.txt', sourcePath: createTempFile('session.txt', Buffer.from('session')) })
+    );
+    await waitForIdle(manager);
+    expect(manager.getQueue()).toHaveLength(1);
+
+    const { manager: freshManager } = createManager();
+    expect(freshManager.getQueue()).toEqual([]);
+    expect(freshManager.hasInFlightTransfers()).toBe(false);
+
+    const managerSource = readFileSync(
+      resolve(__dirname, '../../src/main/core/upload-queue-manager.ts'),
+      'utf8'
+    );
+    expect(managerSource).not.toMatch(/localStorage|safeStorage|writeFile|electron-store/);
+  });
+
   it('emits completion snapshots carrying the destination folder and name, and exposes the queue summary (FR-10, FR-11, FR-53)', async () => {
     const { manager } = createManager();
     const snapshots: UploadTransferItem[] = [];

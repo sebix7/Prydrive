@@ -336,8 +336,8 @@ export class UploadQueueManager {
 
       const statusAfterStream = (nextItem as UploadTransferItem).status;
       if (controller.signal.aborted || statusAfterStream === 'cancelled') {
-        this.markTerminal(nextItem, 'cancelled');
         await this.cleanupIncompleteDriveFile(drive, createdDriveFileId);
+        this.markTerminal(nextItem, 'cancelled');
       } else {
         // Completion: renderer refreshes the destination listing only when it
         // is the visible folder (FR-11); no folder cache exists in Main.
@@ -348,6 +348,10 @@ export class UploadQueueManager {
     } catch (err) {
       const isAbort = (err as Error).name === 'AbortError';
       const category = mapUploadErrorToCategory(err);
+      // FR-61: confirm cleanup before finalizing the terminal state.
+      if (drive) {
+        await this.cleanupIncompleteDriveFile(drive, createdDriveFileId);
+      }
       if (isAbort || category === 'source_unavailable') {
         this.markTerminal(nextItem, 'cancelled');
       } else {
@@ -356,12 +360,12 @@ export class UploadQueueManager {
       if (!isAbort) {
         this.applyError(nextItem, category);
       }
-      if (drive) {
-        await this.cleanupIncompleteDriveFile(drive, createdDriveFileId);
-      }
     } finally {
       this.abortControllers.delete(nextItem.id);
-      this.emitProgress(nextItem);
+      // Entries removed by cancelAllAndClear must not resurface via a late snapshot.
+      if (this.queue.includes(nextItem)) {
+        this.emitProgress(nextItem);
+      }
       if (this.activeTransfer === nextItem) {
         this.activeTransfer = null;
       }
@@ -377,10 +381,10 @@ export class UploadQueueManager {
     if (!item) return;
 
     if (item.status === 'downloading') {
+      // FR-20, FR-61: abort now; processQueue confirms cleanup and then emits
+      // the terminal cancelled state.
       const controller = this.abortControllers.get(transferId);
       controller?.abort();
-      this.markTerminal(item, 'cancelled');
-      this.emitProgress(item);
     } else if (item.status === 'queued') {
       this.markTerminal(item, 'cancelled');
       this.emitProgress(item);

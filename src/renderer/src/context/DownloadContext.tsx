@@ -21,6 +21,9 @@ export interface DownloadContextType {
   startDownload: (params: DownloadStartParams) => Promise<void>;
   cancelDownload: (transferId: string) => Promise<void>;
   retryDownload: (transferId: string) => Promise<void>;
+  cancelUpload: (transferId: string) => Promise<void>;
+  retryUpload: (transferId: string) => Promise<void>;
+  clearFinishedUploads: () => Promise<void>;
   openContainingFolder: (filePath: string) => Promise<void>;
   clearHistory: () => void;
   setQueueModalOpen: (isOpen: boolean) => void;
@@ -45,6 +48,9 @@ const defaultDownloadContext: DownloadContextType = {
   startDownload: async () => {},
   cancelDownload: async () => {},
   retryDownload: async () => {},
+  cancelUpload: async () => {},
+  retryUpload: async () => {},
+  clearFinishedUploads: async () => {},
   openContainingFolder: async () => {},
   clearHistory: () => {},
   setQueueModalOpen: () => {},
@@ -194,6 +200,33 @@ export const DownloadProvider: React.FC<DownloadProviderProps> = ({
     await window.api.download.retryDownload(transferId);
   }, []);
 
+  const cancelUpload = useCallback(async (transferId: string): Promise<void> => {
+    if (!window.api?.upload?.cancelUpload) {
+      return;
+    }
+    await window.api.upload.cancelUpload(transferId);
+  }, []);
+
+  const retryUpload = useCallback(async (transferId: string): Promise<void> => {
+    if (!window.api?.upload?.retryUpload) {
+      return;
+    }
+    await window.api.upload.retryUpload(transferId);
+  }, []);
+
+  const clearFinishedUploads = useCallback(async (): Promise<void> => {
+    if (!window.api?.upload?.clearFinishedUploads) {
+      return;
+    }
+    // Removal set fixed at activation: only entries terminal at this instant
+    // leave renderer state after Main clears its queue (FR-24, EC-18).
+    const removalIds = selectClearableTransferIds(uploadTransfers);
+    await window.api.upload.clearFinishedUploads();
+    if (removalIds.length > 0) {
+      setUploadTransfers((prev) => removeTransfersByIds(prev, removalIds));
+    }
+  }, [uploadTransfers]);
+
   const openContainingFolder = useCallback(async (filePath: string): Promise<void> => {
     if (!window.api?.download?.openContainingFolder) {
       return;
@@ -300,6 +333,9 @@ export const DownloadProvider: React.FC<DownloadProviderProps> = ({
         startDownload,
         cancelDownload,
         retryDownload,
+        cancelUpload,
+        retryUpload,
+        clearFinishedUploads,
         openContainingFolder,
         clearHistory,
         setQueueModalOpen: setIsQueueModalOpen,

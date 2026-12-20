@@ -266,7 +266,9 @@ export function isTerminalTransferStatus(status: TransferStatus): boolean {
  * Ids of the entries that are terminal at this instant: the Clear History
  * removal set, fixed at activation and never recomputed (Spec 014 FR-12, EC-13).
  */
-export function selectClearableTransferIds(transfers: DownloadTransferItem[]): string[] {
+export function selectClearableTransferIds<
+  T extends { id: string; status: TransferStatus }
+>(transfers: T[]): string[] {
   return transfers
     .filter((item) => isTerminalTransferStatus(item.status))
     .map((item) => item.id);
@@ -276,10 +278,10 @@ export function selectClearableTransferIds(transfers: DownloadTransferItem[]): s
  * Removes exactly the given ids and keeps every other entry, including entries
  * that became terminal after the ids were captured (Spec 014 FR-12, EC-13).
  */
-export function removeTransfersByIds(
-  transfers: DownloadTransferItem[],
+export function removeTransfersByIds<T extends { id: string }>(
+  transfers: T[],
   ids: readonly string[]
-): DownloadTransferItem[] {
+): T[] {
   if (ids.length === 0) {
     return transfers.slice();
   }
