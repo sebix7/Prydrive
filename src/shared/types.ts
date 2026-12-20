@@ -143,6 +143,8 @@ export interface UploadTransferItem {
   sourcePath: string;
   name: string;
   resolvedName: string;
+  /** Original desired name captured at enqueue; retries re-resolve from it (FR-23). */
+  originalName?: string;
   nameReservationId: string;
   size: number;
   transferredBytes: number;
@@ -152,6 +154,7 @@ export interface UploadTransferItem {
   destinationFolderId: string;
   destinationFolderName: string;
   error?: string;
+  errorCategory?: import('./upload-helpers').UploadErrorCategory;
   startedAt?: number;
   createdAt?: number;
   terminalAt?: number;

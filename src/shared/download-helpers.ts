@@ -128,8 +128,12 @@ export function filterActiveTransfers(transfers: DownloadTransferItem[]): Downlo
 /**
  * Checks whether any transfers are actively in flight (FR-6.1, FR-6.3).
  */
-export function hasInFlightTransfers(transfers: DownloadTransferItem[]): boolean {
-  return filterActiveTransfers(transfers).length > 0;
+export function hasInFlightTransfers(
+  transfers: ReadonlyArray<{ status: TransferStatus }>
+): boolean {
+  return transfers.some(
+    (transfer) => transfer.status === 'downloading' || transfer.status === 'queued'
+  );
 }
 
 /**
@@ -149,8 +153,20 @@ export function findExistingQueuedTransfer(
   );
 }
 
-export interface TransferQueueSummary {
-  activeTransfer: DownloadTransferItem | null;
+export interface QueueSummaryTransfer {
+  id: string;
+  name: string;
+  status: TransferStatus;
+  progressPercent: number;
+  transferredBytes: number;
+  totalBytes: number | null;
+  createdAt?: number;
+}
+
+export interface TransferQueueSummary<
+  T extends QueueSummaryTransfer = DownloadTransferItem
+> {
+  activeTransfer: T | null;
   currentIndex: number;
   totalCount: number;
   hasInFlight: boolean;
@@ -159,10 +175,10 @@ export interface TransferQueueSummary {
 /**
  * Immutably upserts a transfer item into the FIFO list by id, preserving order and preventing duplicates (EC-7).
  */
-export function upsertTransferItem(
-  transfers: DownloadTransferItem[],
-  incoming: DownloadTransferItem
-): DownloadTransferItem[] {
+export function upsertTransferItem<T extends { id: string }>(
+  transfers: T[],
+  incoming: T
+): T[] {
   const existingIndex = transfers.findIndex((item) => item.id === incoming.id);
   if (existingIndex === -1) {
     return [...transfers, incoming];
@@ -175,7 +191,9 @@ export function upsertTransferItem(
 /**
  * Computes the active item, 1-based queue index, and total count for the floating hover pill (FR-6.2, FR-6.3).
  */
-export function getTransferQueueSummary(transfers: DownloadTransferItem[]): TransferQueueSummary {
+export function getTransferQueueSummary<T extends QueueSummaryTransfer>(
+  transfers: T[]
+): TransferQueueSummary<T> {
   const hasInFlight = hasInFlightTransfers(transfers);
   if (transfers.length === 0) {
     return {

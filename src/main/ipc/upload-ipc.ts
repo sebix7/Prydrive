@@ -75,7 +75,7 @@ export class UploadIpcController {
       IPC_CHANNELS.UPLOAD_RETRY,
       async (_event, transferId: string): Promise<IpcResult<void>> => {
         try {
-          this.queueManager.retry(transferId);
+          await this.queueManager.retry(transferId);
           return { success: true };
         } catch (err) {
           return {

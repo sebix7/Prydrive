@@ -41,12 +41,16 @@ afterEach(() => {
 
 function createFakeDrive(options: {
   existingNames?: string[];
-  onCreate?: (params: Record<string, unknown>) => Promise<void>;
+  onCreate?: (params: Record<string, unknown>, signal?: AbortSignal) => Promise<unknown>;
+  deleteFailures?: number;
 } = {}): {
   drive: drive_v3.Drive;
   createCalls: Array<Record<string, unknown>>;
+  deleteCalls: string[];
 } {
   const createCalls: Array<Record<string, unknown>> = [];
+  const deleteCalls: string[] = [];
+  let deleteFailuresRemaining = options.deleteFailures ?? 0;
   const drive = {
     files: {
       list: async () => ({
@@ -59,10 +63,13 @@ function createFakeDrive(options: {
           nextPageToken: null
         }
       }),
-      create: async (params: Record<string, unknown>) => {
+      create: async (params: Record<string, unknown>, callOptions?: { signal?: AbortSignal }) => {
         createCalls.push(params);
         if (options.onCreate) {
-          await options.onCreate(params);
+          const custom = await options.onCreate(params, callOptions?.signal);
+          if (custom && typeof custom === 'object' && 'data' in (custom as object)) {
+            return custom;
+          }
         } else {
           const media = params.media as { body: Readable };
           for await (const _chunk of media.body) {
@@ -70,22 +77,46 @@ function createFakeDrive(options: {
           }
         }
         return { data: { id: `drive-${createCalls.length}`, name: 'uploaded' } };
+      },
+      delete: async (params: { fileId: string }) => {
+        deleteCalls.push(params.fileId);
+        if (deleteFailuresRemaining > 0) {
+          deleteFailuresRemaining--;
+          const error = new Error('ECONNRESET');
+          (error as Error & { code?: string }).code = 'ECONNRESET';
+          throw error;
+        }
+        return { data: {} };
       }
     }
   } as unknown as drive_v3.Drive;
-  return { drive, createCalls };
+  return { drive, createCalls, deleteCalls };
 }
 
 function createManager(options: {
   drive?: drive_v3.Drive;
   existingNames?: string[];
   coordinator?: TransferQueueCoordinator;
-  onCreate?: (params: Record<string, unknown>) => Promise<void>;
+  onCreate?: (params: Record<string, unknown>, signal?: AbortSignal) => Promise<unknown>;
   now?: () => number;
-} = {}): { manager: UploadQueueManager; createCalls: Array<Record<string, unknown>> } {
+  deleteFailures?: number;
+  statSource?: (sourcePath: string) => number | null;
+} = {}): {
+  manager: UploadQueueManager;
+  createCalls: Array<Record<string, unknown>>;
+  deleteCalls: string[];
+} {
   const fake = options.drive
-    ? { drive: options.drive, createCalls: [] as Array<Record<string, unknown>> }
-    : createFakeDrive({ existingNames: options.existingNames, onCreate: options.onCreate });
+    ? {
+        drive: options.drive,
+        createCalls: [] as Array<Record<string, unknown>>,
+        deleteCalls: [] as string[]
+      }
+    : createFakeDrive({
+        existingNames: options.existingNames,
+        onCreate: options.onCreate,
+        deleteFailures: options.deleteFailures
+      });
   const tokenStorage = {
     loadSession: async () => ({
       refreshToken: 'refresh-token',
@@ -109,9 +140,10 @@ function createManager(options: {
     tokenStorage,
     googleClient,
     options.now ?? (() => 1_000),
-    options.coordinator
+    options.coordinator,
+    options.statSource ? { statSource: options.statSource } : undefined
   );
-  return { manager, createCalls: fake.createCalls };
+  return { manager, createCalls: fake.createCalls, deleteCalls: fake.deleteCalls };
 }
 
 const flush = async (): Promise<void> => {
@@ -413,5 +445,471 @@ describe('UploadQueueManager foundation (Spec 016 T2 / US-1 / FR-1..FR-8, NFR-9)
     expect(preloadTypes).toContain('upload: {');
     expect(preloadTypes).toContain('startUpload');
     expect(preloadTypes).toContain('clearFinishedUploads');
+  });
+});
+
+describe('UploadQueueManager processing, progress, cancel, retry, cleanup (Spec 016 T3 / US-2 / FR-9..FR-15, FR-53..FR-55, NFR-1, NFR-2, NFR-7)', () => {
+  it('marks a failed upload with a localized reason and starts the next queued transfer (FR-12, FR-13)', async () => {
+    let attempts = 0;
+    const { manager } = createManager({
+      onCreate: async (createParams) => {
+        attempts++;
+        const name = (createParams.requestBody as { name: string }).name;
+        if (name === 'fails.txt') {
+          const error = new Error('storageQuotaExceeded');
+          (error as Error & { response?: unknown }).response = { status: 403, message: 'storageQuotaExceeded' };
+          throw error;
+        }
+      }
+    });
+
+    const first = await manager.enqueue(
+      params({ name: 'fails.txt', sourcePath: createTempFile('fails.txt', Buffer.from('data')) })
+    );
+    const second = await manager.enqueue(
+      params({ name: 'next.txt', sourcePath: createTempFile('next.txt', Buffer.from('data')) })
+    );
+    await waitForIdle(manager);
+
+    expect(attempts).toBe(2);
+    const failing = manager.getQueue().find((item) => item.id === first.id)!;
+    const next = manager.getQueue().find((item) => item.id === second.id)!;
+    expect(failing.status).toBe('failed');
+    expect(failing.errorCategory).toBe('quota_exceeded');
+    expect(failing.error).toBe('Storage or upload quota exceeded.');
+    expect(failing.terminalAt).toBeDefined();
+    expect(next.status).toBe('completed');
+  });
+
+  it('cancels an active upload, cleans up its incomplete Drive file with retry, and starts the next transfer (FR-20, FR-61, EC-12)', async () => {
+    let releaseFirst: (() => void) | undefined;
+    const firstStarted = new Promise<void>((resolve) => {
+      releaseFirst = resolve;
+    });
+    let firstSignal: AbortSignal | undefined;
+    let createCount = 0;
+    const { manager, createCalls, deleteCalls } = createManager({
+      deleteFailures: 1,
+      onCreate: async (createParams, signal) => {
+        createCount++;
+        const name = (createParams.requestBody as { name: string }).name;
+        if (createCount === 1) {
+          firstSignal = signal;
+          releaseFirst?.();
+          // Wait until cancellation aborts the request, then confirm the partial file id.
+          await new Promise<void>((resolve) => {
+            if (signal?.aborted) {
+              resolve();
+              return;
+            }
+            signal?.addEventListener('abort', () => resolve(), { once: true });
+          });
+          return { data: { id: 'drive-incomplete', name } };
+        }
+        return undefined;
+      }
+    });
+
+    const first = await manager.enqueue(
+      params({ name: 'active.txt', sourcePath: createTempFile('active.txt', Buffer.from('active')) })
+    );
+    await firstStarted;
+    const second = await manager.enqueue(
+      params({ name: 'waiting.txt', sourcePath: createTempFile('waiting.txt', Buffer.from('waiting')) })
+    );
+    await flush();
+    expect(manager.getQueue().find((item) => item.id === first.id)!.status).toBe('downloading');
+
+    manager.cancel(first.id);
+    expect(firstSignal?.aborted).toBe(true);
+    await waitForIdle(manager);
+
+    const cancelled = manager.getQueue().find((item) => item.id === first.id)!;
+    expect(cancelled.status).toBe('cancelled');
+    expect(cancelled.terminalAt).toBeDefined();
+    // Cleanup is retried after a transient failure and finally confirmed.
+    expect(deleteCalls).toEqual(['drive-incomplete', 'drive-incomplete']);
+    const next = manager.getQueue().find((item) => item.id === second.id)!;
+    expect(next.status).toBe('completed');
+    expect(createCalls.length).toBeGreaterThanOrEqual(1);
+  });
+
+  it('cancels a queued upload, releases its name reservation, and leaves the active upload untouched (FR-21, EC-13)', async () => {
+    let releaseActive: (() => void) | undefined;
+    const { manager, createCalls } = createManager({
+      existingNames: ['report.pdf'],
+      onCreate: async (createParams) => {
+        const name = (createParams.requestBody as { name: string }).name;
+        if (name === 'report (1).pdf' && !releaseActive) {
+          await new Promise<void>((resolve) => {
+            releaseActive = resolve;
+          });
+        }
+      }
+    });
+
+    const active = await manager.enqueue(params());
+    const queued = await manager.enqueue(params());
+    await flush();
+    expect(active.name).toBe('report (1).pdf');
+    expect(queued.name).toBe('report (2).pdf');
+
+    manager.cancel(queued.id);
+    const afterCancel = manager.getQueue();
+    expect(afterCancel.find((item) => item.id === queued.id)!.status).toBe('cancelled');
+    expect(afterCancel.find((item) => item.id === active.id)!.status).toBe('downloading');
+    expect(createCalls).toHaveLength(1);
+
+    // The released reservation lets a new upload claim the freed name again.
+    const reclaimed = await manager.enqueue(params());
+    expect(reclaimed.name).toBe('report (2).pdf');
+    manager.cancel(reclaimed.id);
+    releaseActive?.();
+    await waitForIdle(manager);
+    expect(manager.getQueue().find((item) => item.id === active.id)!.status).toBe('completed');
+  });
+
+  it('reports actual transferred bytes within 0-100 and completes a zero-byte file at 100 without division by zero (FR-10, EC-1, EC-20, NFR-2)', async () => {
+    const content = Buffer.alloc(300 * 1024, 'z');
+    const sourcePath = createTempFile('measured.bin', content);
+    const { manager } = createManager();
+    const snapshots: UploadTransferItem[] = [];
+    manager.onProgress((item) => snapshots.push(item));
+
+    await manager.enqueue(params({ name: 'measured.bin', sourcePath }));
+    await waitForIdle(manager);
+
+    const finished = manager.getQueue()[0];
+    expect(finished.status).toBe('completed');
+    expect(finished.progressPercent).toBe(100);
+    expect(finished.transferredBytes).toBe(content.length);
+    expect(finished.totalBytes).toBe(content.length);
+
+    const activeSnapshots = snapshots.filter(
+      (item) => item.name === 'measured.bin' && item.status === 'downloading'
+    );
+    for (const snapshot of activeSnapshots) {
+      expect(snapshot.transferredBytes).toBeGreaterThanOrEqual(0);
+      expect(snapshot.transferredBytes).toBeLessThanOrEqual(content.length);
+      expect(snapshot.progressPercent).toBeGreaterThanOrEqual(0);
+      expect(snapshot.progressPercent).toBeLessThanOrEqual(99);
+    }
+
+    const emptyPath = createTempFile('empty.txt', Buffer.alloc(0));
+    const emptySnapshots: UploadTransferItem[] = [];
+    manager.onProgress((item) => emptySnapshots.push(item));
+    const empty = await manager.enqueue(params({ name: 'empty.txt', sourcePath: emptyPath }));
+    await waitForIdle(manager);
+    const emptyItem = manager.getQueue().find((item) => item.id === empty.id)!;
+    expect(emptyItem.status).toBe('completed');
+    expect(emptyItem.progressPercent).toBe(100);
+    expect(emptyItem.totalBytes).toBe(0);
+    const emptyActive = emptySnapshots.filter(
+      (item) => item.id === empty.id && item.status === 'downloading'
+    );
+    expect(emptyActive.length).toBeGreaterThan(0);
+    for (const snapshot of emptyActive) {
+      expect(snapshot.progressPercent).toBe(0);
+      expect(Number.isFinite(snapshot.progressPercent)).toBe(true);
+    }
+  });
+
+  it('revalidates the reserved name before start and uses the next collision-safe name when occupied (FR-57, EC-22, EC-66)', async () => {
+    const coordinator = new TransferQueueCoordinator();
+    coordinator.tryAcquire('download');
+    const existingNames: string[] = [];
+    const { manager, createCalls } = createManager({ coordinator, existingNames });
+
+    const item = await manager.enqueue(params({ name: 'report.pdf' }));
+    expect(item.name).toBe('report.pdf');
+    // Another client claims the name before this upload starts.
+    existingNames.push('report.pdf');
+
+    coordinator.release('download');
+    await waitForIdle(manager);
+
+    expect(createCalls).toHaveLength(1);
+    expect(createCalls[0].requestBody).toMatchObject({ name: 'report (1).pdf' });
+    expect(manager.getQueue()[0].name).toBe('report (1).pdf');
+    expect(manager.getQueue()[0].status).toBe('completed');
+  });
+
+  it('retries from byte 0 with current size, re-resolved name, and rejoins the queue tail (FR-22, FR-23, EC-67, EC-68)', async () => {
+    const sourcePath = createTempFile('report.pdf', Buffer.from('v1'));
+    let failFirst = true;
+    const { manager, createCalls } = createManager({
+      existingNames: [],
+      onCreate: async (createParams) => {
+        const name = (createParams.requestBody as { name: string }).name;
+        if (name === 'report.pdf' && failFirst) {
+          failFirst = false;
+          const error = new Error('Rate Limit Exceeded');
+          (error as Error & { response?: unknown }).response = { status: 403, message: 'rateLimitExceeded' };
+          throw error;
+        }
+      }
+    });
+
+    const failed = await manager.enqueue(params({ name: 'report.pdf', sourcePath }));
+    await waitForIdle(manager);
+    expect(manager.getQueue().find((item) => item.id === failed.id)!.status).toBe('failed');
+
+    // Source changes size and the old name gets occupied by another item.
+    fs.writeFileSync(sourcePath, Buffer.alloc(25, 'w'));
+    // A fresh listing sees both the original name and the earlier failed attempt's name taken.
+    (manager as unknown as { listDestinationNames: (id: string) => Promise<string[]> }).listDestinationNames = async () => [
+      'report.pdf',
+      'report (1).pdf'
+    ];
+
+    const other = await manager.enqueue(
+      params({ name: 'other.txt', sourcePath: createTempFile('other.txt', Buffer.from('other')) })
+    );
+    manager.cancel(other.id);
+
+    const snapshots: UploadTransferItem[] = [];
+    manager.onProgress((item) => snapshots.push(item));
+    await manager.retry(failed.id);
+    await waitForIdle(manager);
+
+    const retried = manager.getQueue().find((item) => item.id === failed.id)!;
+    expect(retried.status).toBe('completed');
+    expect(retried.name).toBe('report (2).pdf');
+    expect(retried.totalBytes).toBe(25);
+    expect(retried.transferredBytes).toBe(25);
+    expect(retried.progressPercent).toBe(100);
+    const retriedSnapshots = snapshots.filter((item) => item.id === failed.id);
+    expect(retriedSnapshots.some((item) => item.status === 'queued' && item.progressPercent === 0)).toBe(
+      true
+    );
+    const lastCreate = createCalls[createCalls.length - 1];
+    expect(lastCreate.requestBody).toMatchObject({ name: 'report (2).pdf' });
+    // The retried attempt rejoins after entries already in the queue.
+    const queueIds = manager.getQueue().map((item) => item.id);
+    expect(queueIds.indexOf(failed.id)).toBeGreaterThan(queueIds.indexOf(other.id));
+  });
+
+  it('keeps a retry cancelled with source_unavailable when the source is missing and sends no Drive request (FR-59, FR-60, EC-14)', async () => {
+    const sourcePath = createTempFile('report.pdf', Buffer.from('data'));
+    let failFirst = true;
+    const { manager, createCalls } = createManager({
+      onCreate: async () => {
+        if (failFirst) {
+          failFirst = false;
+          throw new Error('ECONNRESET');
+        }
+      }
+    });
+
+    const item = await manager.enqueue(params({ name: 'report.pdf', sourcePath }));
+    await waitForIdle(manager);
+    expect(manager.getQueue()[0].status).toBe('failed');
+    const createCountAfterFailure = createCalls.length;
+
+    fs.unlinkSync(sourcePath);
+    const listingSpy: string[] = [];
+    (manager as unknown as { listDestinationNames: (id: string) => Promise<string[]> }).listDestinationNames = async (
+      folderId: string
+    ) => {
+      listingSpy.push(folderId);
+      return [];
+    };
+
+    await manager.retry(item.id);
+    await flush();
+
+    const kept = manager.getQueue()[0];
+    expect(kept.status).toBe('cancelled');
+    expect(kept.errorCategory).toBe('source_unavailable');
+    expect(kept.error).toBe('The source file is unavailable.');
+    expect(createCalls).toHaveLength(createCountAfterFailure);
+    expect(listingSpy).toHaveLength(0);
+
+    // Retry stays available once the source is restored.
+    fs.writeFileSync(sourcePath, Buffer.from('restored'));
+    await manager.retry(item.id);
+    await waitForIdle(manager);
+    expect(manager.getQueue()[0].status).toBe('completed');
+  });
+
+  it('cancels a queued upload whose source vanished before start without any Drive request (FR-59, EC-45)', async () => {
+    let releaseFirst: (() => void) | undefined;
+    const { manager, createCalls } = createManager({
+      onCreate: async () => {
+        if (!releaseFirst) {
+          await new Promise<void>((resolve) => {
+            releaseFirst = resolve;
+          });
+        }
+      }
+    });
+
+    const first = await manager.enqueue(
+      params({ name: 'first.txt', sourcePath: createTempFile('first.txt', Buffer.from('first')) })
+    );
+    const vanishedPath = createTempFile('vanished.txt', Buffer.from('vanished'));
+    const second = await manager.enqueue(params({ name: 'vanished.txt', sourcePath: vanishedPath }));
+    await flush();
+    fs.unlinkSync(vanishedPath);
+
+    releaseFirst?.();
+    await waitForIdle(manager);
+
+    const queue = manager.getQueue();
+    expect(queue.find((item) => item.id === first.id)!.status).toBe('completed');
+    const vanished = queue.find((item) => item.id === second.id)!;
+    expect(vanished.status).toBe('cancelled');
+    expect(vanished.errorCategory).toBe('source_unavailable');
+    expect(vanished.error).toBe('The source file is unavailable.');
+    expect(createCalls).toHaveLength(1);
+  });
+
+  it('cancels an active upload whose source becomes unavailable mid-upload, cleans up, and continues the queue (FR-59, EC-23, EC-46)', async () => {
+    let failSource = true;
+    const { manager, createCalls, deleteCalls } = createManager({
+      onCreate: async (createParams) => {
+        const name = (createParams.requestBody as { name: string }).name;
+        if (name === 'locked.txt' && failSource) {
+          failSource = false;
+          const error = new Error('ENOENT: no such file or directory');
+          (error as Error & { code?: string }).code = 'ENOENT';
+          throw error;
+        }
+      }
+    });
+
+    const first = await manager.enqueue(
+      params({ name: 'locked.txt', sourcePath: createTempFile('locked.txt', Buffer.from('locked')) })
+    );
+    const second = await manager.enqueue(
+      params({ name: 'after.txt', sourcePath: createTempFile('after.txt', Buffer.from('after')) })
+    );
+    await waitForIdle(manager);
+
+    const queue = manager.getQueue();
+    const cancelled = queue.find((item) => item.id === first.id)!;
+    expect(cancelled.status).toBe('cancelled');
+    expect(cancelled.errorCategory).toBe('source_unavailable');
+    expect(cancelled.error).toBe('The source file is unavailable.');
+    expect(deleteCalls).toHaveLength(0);
+    expect(createCalls).toHaveLength(2);
+    expect(queue.find((item) => item.id === second.id)!.status).toBe('completed');
+  });
+
+  it('fails before transfer when the source exceeds 5 TB and continues with the next queued upload (FR-54, EC-51)', async () => {
+    const hugePath = createTempFile('huge.bin', Buffer.from('tiny'));
+    const normalPath = createTempFile('normal.txt', Buffer.from('normal'));
+    const { manager, createCalls } = createManager({
+      statSource: (sourcePath) => {
+        if (sourcePath === hugePath) {
+          return MAX_UPLOAD_BYTES + 1;
+        }
+        return fs.statSync(sourcePath).size;
+      }
+    });
+
+    const huge = await manager.enqueue(params({ name: 'huge.bin', sourcePath: hugePath, size: 4 }));
+    const normal = await manager.enqueue(params({ name: 'normal.txt', sourcePath: normalPath, size: 6 }));
+    await waitForIdle(manager);
+
+    const queue = manager.getQueue();
+    const failed = queue.find((item) => item.id === huge.id)!;
+    expect(failed.status).toBe('failed');
+    expect(failed.errorCategory).toBe('file_too_large');
+    expect(failed.error).toBe("The file exceeds Google Drive's 5 TB per-file limit.");
+    expect(queue.find((item) => item.id === normal.id)!.status).toBe('completed');
+    expect(createCalls).toHaveLength(1);
+    expect(createCalls[0].requestBody).toMatchObject({ name: 'normal.txt' });
+  });
+
+  it('clears only terminal entries and leaves active and queued uploads in place (FR-24, EC-18)', async () => {
+    let releaseActive: (() => void) | undefined;
+    let holdNext = false;
+    const { manager } = createManager({
+      onCreate: async (createParams) => {
+        const name = (createParams.requestBody as { name: string }).name;
+        if (name === 'active.txt' && holdNext) {
+          await new Promise<void>((resolve) => {
+            releaseActive = resolve;
+          });
+        }
+        if (name === 'fails.txt') {
+          throw new Error('ECONNRESET');
+        }
+      }
+    });
+
+    const completed = await manager.enqueue(
+      params({ name: 'done.txt', sourcePath: createTempFile('done.txt', Buffer.from('done')) })
+    );
+    await waitForIdle(manager);
+    expect(manager.getQueue().find((item) => item.id === completed.id)!.status).toBe('completed');
+
+    holdNext = true;
+    const active = await manager.enqueue(
+      params({ name: 'active.txt', sourcePath: createTempFile('active.txt', Buffer.from('active')) })
+    );
+    const queued = await manager.enqueue(
+      params({ name: 'queued.txt', sourcePath: createTempFile('queued.txt', Buffer.from('queued')) })
+    );
+    await flush();
+
+    manager.clearFinished();
+    const remaining = manager.getQueue();
+    expect(remaining.map((item) => item.id).sort()).toEqual([active.id, queued.id].sort());
+    expect(remaining.find((item) => item.id === active.id)!.status).toBe('downloading');
+    expect(remaining.find((item) => item.id === queued.id)!.status).toBe('queued');
+    releaseActive?.();
+    await waitForIdle(manager);
+  });
+
+  it('cancels all and clears the queue on demand without leaving entries behind (FR-32, T3 test list)', async () => {
+    let releaseActive: (() => void) | undefined;
+    const { manager, deleteCalls } = createManager({
+      onCreate: async (createParams, signal) => {
+        const name = (createParams.requestBody as { name: string }).name;
+        if (name === 'active.txt') {
+          await new Promise<void>((resolve) => {
+            releaseActive = resolve;
+            signal?.addEventListener('abort', () => resolve(), { once: true });
+          });
+          return { data: { id: 'drive-active', name } };
+        }
+      }
+    });
+
+    await manager.enqueue(
+      params({ name: 'active.txt', sourcePath: createTempFile('active.txt', Buffer.from('active')) })
+    );
+    await manager.enqueue(
+      params({ name: 'queued.txt', sourcePath: createTempFile('queued.txt', Buffer.from('queued')) })
+    );
+    await flush();
+
+    manager.cancelAllAndClear();
+    expect(manager.getQueue()).toEqual([]);
+    expect(manager.hasInFlightTransfers()).toBe(false);
+    releaseActive?.();
+    await flush();
+    await flush();
+    expect(deleteCalls).toContain('drive-active');
+  });
+
+  it('emits completion snapshots carrying the destination folder and name, and exposes the queue summary (FR-10, FR-11, FR-53)', async () => {
+    const { manager } = createManager();
+    const snapshots: UploadTransferItem[] = [];
+    manager.onProgress((item) => snapshots.push(item));
+
+    const item = await manager.enqueue(params({ name: 'visible.pdf', destinationFolderId: 'folder-a' }));
+    await waitForIdle(manager);
+
+    const completed = snapshots.find(
+      (entry) => entry.id === item.id && entry.status === 'completed'
+    );
+    expect(completed).toBeDefined();
+    expect(completed!.destinationFolderId).toBe('folder-a');
+    expect(completed!.name).toBe('visible.pdf');
+    expect(completed!.progressPercent).toBe(100);
+    expect(manager.getQueueSummary()).toMatchObject({ queuedCount: 0, totalCount: 0 });
   });
 });

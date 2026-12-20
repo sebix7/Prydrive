@@ -16,8 +16,15 @@ export interface FileUploadOptions {
   readonly totalBytes: number;
   readonly mimeType?: string;
   readonly onProgress?: (transferredBytes: number, totalBytes: number | null) => void;
+  /** Called with the Drive file id as soon as the resumable create confirms it. */
+  readonly onFileCreated?: (fileId: string) => void;
   readonly signal?: AbortSignal;
   readonly chunkSize?: number;
+}
+
+export interface FileUploadResult {
+  readonly id: string;
+  readonly name?: string;
 }
 
 function createAbortError(): Error {
@@ -31,9 +38,10 @@ function createAbortError(): Error {
  * (Spec 016 T2 / US-1 / FR-54, FR-55, NFR-1, NFR-3).
  * Reads the source in bounded chunks, reports transferred bytes, supports
  * cancellation through AbortSignal, and rejects oversized files before any
- * Drive request.
+ * Drive request. Returns the created Drive file id so the queue manager can
+ * clean up an incomplete file on failure or cancellation (FR-12, FR-20, FR-61).
  */
-export async function streamFileUpload(options: FileUploadOptions): Promise<void> {
+export async function streamFileUpload(options: FileUploadOptions): Promise<FileUploadResult> {
   const {
     drive,
     sourcePath,
@@ -42,6 +50,7 @@ export async function streamFileUpload(options: FileUploadOptions): Promise<void
     totalBytes,
     mimeType,
     onProgress,
+    onFileCreated,
     signal,
     chunkSize = UPLOAD_CHUNK_SIZE
   } = options;
@@ -77,6 +86,11 @@ export async function streamFileUpload(options: FileUploadOptions): Promise<void
   readStream.on('error', (error) => {
     counter.destroy(error);
   });
+  // The Drive client consumes the counter as a stream body; a late destroy
+  // during cancellation must not surface as an unhandled 'error' event.
+  counter.on('error', () => {
+    // Handled through the consumed upload stream.
+  });
   readStream.pipe(counter);
 
   try {
@@ -99,13 +113,18 @@ export async function streamFileUpload(options: FileUploadOptions): Promise<void
     const createFile = drive.files.create as unknown as (
       params: Record<string, unknown>,
       options?: { signal?: AbortSignal }
-    ) => Promise<unknown>;
-    await createFile(createParams, { signal });
+    ) => Promise<{ data?: { id?: string; name?: string } } | undefined>;
+    const response = await createFile(createParams, { signal });
+    const fileId = response?.data?.id ? String(response.data.id) : '';
+    if (fileId) {
+      onFileCreated?.(fileId);
+    }
 
     if (signal?.aborted) {
       throw createAbortError();
     }
     onProgress?.(transferred, totalBytes);
+    return { id: fileId, name: response?.data?.name };
   } finally {
     signal?.removeEventListener('abort', abortHandler);
     readStream.destroy();

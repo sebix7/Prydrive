@@ -10,6 +10,7 @@ import {
   type DroppedEntryDescriptor,
   type DroppedUploadFile
 } from '../../../shared/upload-drop';
+import { isUploadCompletionForFolder } from '../../../shared/transfer-types';
 import {
   type ExplorerState,
   type ExplorerAction,
@@ -352,6 +353,28 @@ export function useDriveExplorer(options?: UseDriveExplorerOptions) {
       // Silent refresh: keep the currently rendered items on transient errors.
     }
   }, [currentFolder.id]);
+
+  // FR-11: a completed upload refreshes the visible listing only when the
+  // destination folder is the one currently displayed. The fresh listing call
+  // also acts as the destination cache invalidation. Viewing another folder
+  // stays untouched and shows the file the next time that folder is opened.
+  const reloadCurrentDirectoryRef = useRef(reloadCurrentDirectory);
+  reloadCurrentDirectoryRef.current = reloadCurrentDirectory;
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.api?.upload?.onProgress) {
+      return;
+    }
+    const unsubscribe = window.api.upload.onProgress((item) => {
+      if (!isUploadCompletionForFolder(item, activeFolderIdRef.current)) {
+        return;
+      }
+      void reloadCurrentDirectoryRef.current();
+    });
+    return () => {
+      unsubscribe();
+    };
+  }, []);
 
   return {
     folderHistory: state.folderHistory,

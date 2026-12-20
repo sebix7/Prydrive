@@ -4,13 +4,15 @@ import type {
   DownloadStartParams,
   DownloadSettings,
   LanguageCode,
-  RemovedDownloadNotice
+  RemovedDownloadNotice,
+  UploadTransferItem
 } from '../../../shared/types';
 import { upsertTransferItem, selectClearableTransferIds, removeTransfersByIds } from '../../../shared/download-helpers';
 import { getTranslation } from '../../../shared/i18n/translations';
 
 export interface DownloadContextType {
   transfers: DownloadTransferItem[];
+  uploadTransfers: UploadTransferItem[];
   isQueueModalOpen: boolean;
   settings: DownloadSettings | null;
   isSettingsModalOpen: boolean;
@@ -34,6 +36,7 @@ export interface DownloadContextType {
 
 const defaultDownloadContext: DownloadContextType = {
   transfers: [],
+  uploadTransfers: [],
   isQueueModalOpen: false,
   settings: null,
   isSettingsModalOpen: false,
@@ -71,6 +74,7 @@ export const DownloadProvider: React.FC<DownloadProviderProps> = ({
   language = 'en'
 }) => {
   const [transfers, setTransfers] = useState<DownloadTransferItem[]>([]);
+  const [uploadTransfers, setUploadTransfers] = useState<UploadTransferItem[]>([]);
   const [isQueueModalOpen, setIsQueueModalOpen] = useState(false);
   const [settings, setSettings] = useState<DownloadSettings | null>(null);
   const [isSettingsModalOpen, setIsSettingsModalOpen] = useState(false);
@@ -111,6 +115,20 @@ export const DownloadProvider: React.FC<DownloadProviderProps> = ({
         return;
       }
       setTransfers((prev) => upsertTransferItem(prev, incoming));
+    });
+
+    return () => {
+      unsubscribe();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!window.api?.upload?.onProgress) {
+      return;
+    }
+
+    const unsubscribe = window.api.upload.onProgress((incoming: UploadTransferItem) => {
+      setUploadTransfers((prev) => upsertTransferItem(prev, incoming));
     });
 
     return () => {
@@ -274,6 +292,7 @@ export const DownloadProvider: React.FC<DownloadProviderProps> = ({
     <DownloadContext.Provider
       value={{
         transfers,
+        uploadTransfers,
         isQueueModalOpen,
         settings,
         isSettingsModalOpen,
